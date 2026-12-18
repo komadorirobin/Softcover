@@ -312,9 +312,6 @@ struct UserProfileView: View {
             if success {
                 // Update UI immediately
                 isFollowing = true
-                print("✅ UI updated: now following \(username)")
-            } else {
-                print("❌ Failed to follow \(username)")
             }
         }
     }
@@ -333,9 +330,6 @@ struct UserProfileView: View {
             if success {
                 // Update UI immediately
                 isFollowing = false
-                print("✅ UI updated: unfollowed \(username)")
-            } else {
-                print("❌ Failed to unfollow \(username)")
             }
         }
     }

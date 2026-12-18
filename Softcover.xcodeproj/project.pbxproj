@@ -100,6 +100,7 @@
 			membershipExceptions = (
 				AppGroup.swift,
 				BarcodeScannerView.swift,
+				ScannerLayout.swift,
 				FinishedBookEntry.swift,
 			);
 			target = CB73FB772E583D6B00B36269 /* ReadingProgressWidgetExtension */;
@@ -609,14 +610,14 @@
 				CODE_SIGN_ENTITLEMENTS = Softcover.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 202610231041;
+				CURRENT_PROJECT_VERSION = 202612121313;
 				DEVELOPMENT_TEAM = 7G6FEZ22K2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				HARDCOVER_OAUTH_CLIENT_ID = "cd6e5cc4-5d77-408a-a8d9-b8d12b77f649";
 				INFOPLIST_FILE = "Hardcover Reading Widget/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Softcover;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Softcover uses the camera to scan book barcodes (ISBN).";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Scan book barcodes and capture text from a page for a quote.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -626,7 +627,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = "komadori.Hardcover-Reading-Widget";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -646,14 +647,14 @@
 				CODE_SIGN_ENTITLEMENTS = Softcover.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 202610231041;
+				CURRENT_PROJECT_VERSION = 202612121313;
 				DEVELOPMENT_TEAM = 7G6FEZ22K2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				HARDCOVER_OAUTH_CLIENT_ID = "cd6e5cc4-5d77-408a-a8d9-b8d12b77f649";
 				INFOPLIST_FILE = "Hardcover Reading Widget/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Softcover;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Softcover uses the camera to scan book barcodes (ISBN).";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Scan book barcodes and capture text from a page for a quote.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -663,7 +664,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = "komadori.Hardcover-Reading-Widget";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -753,7 +754,7 @@
 				CODE_SIGN_ENTITLEMENTS = ReadingProgressWidgetExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 202610231041;
+				CURRENT_PROJECT_VERSION = 202612121313;
 				DEVELOPMENT_TEAM = 7G6FEZ22K2;
 				GENERATE_INFOPLIST_FILE = YES;
 				HARDCOVER_OAUTH_CLIENT_ID = "cd6e5cc4-5d77-408a-a8d9-b8d12b77f649";
@@ -766,7 +767,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = "komadori.Hardcover-Reading-Widget.ReadingProgressWidget";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -786,7 +787,7 @@
 				CODE_SIGN_ENTITLEMENTS = ReadingProgressWidgetExtension.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 202610231041;
+				CURRENT_PROJECT_VERSION = 202612121313;
 				DEVELOPMENT_TEAM = 7G6FEZ22K2;
 				GENERATE_INFOPLIST_FILE = YES;
 				HARDCOVER_OAUTH_CLIENT_ID = "cd6e5cc4-5d77-408a-a8d9-b8d12b77f649";
@@ -799,7 +800,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 1.4;
 				PRODUCT_BUNDLE_IDENTIFIER = "komadori.Hardcover-Reading-Widget.ReadingProgressWidget";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";

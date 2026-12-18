@@ -57,17 +57,19 @@ struct ReadingDatesView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done", systemImage: "checkmark") { dismiss() }
                 }
             }
             .task {
                 await loadReadingDates()
             }
             .sheet(isPresented: $showAddDatePicker) {
-                DatePickerSheet(
+                EditDatePickerSheet(
                     userBookId: userBookId,
                     editionId: editionId,
+                    read: nil,
                     onComplete: {
+                        WidgetSync.libraryChanged(statuses: [2, 3])
                         showAddDatePicker = false
                         Task { await loadReadingDates() }
                     }
@@ -79,6 +81,7 @@ struct ReadingDatesView: View {
                     editionId: editionId,
                     read: read,
                     onComplete: {
+                        WidgetSync.libraryChanged(statuses: [2, 3])
                         editingRead = nil
                         Task { await loadReadingDates() }
                     }
@@ -102,7 +105,6 @@ struct ReadingDatesView: View {
     }
     
     private func editRead(_ read: HardcoverService.ReadingDate) {
-        print("📝 Opening edit sheet for read: \(read.id)")
         editingRead = read
     }
     
@@ -180,178 +182,10 @@ struct ReadingDateRow: View {
     }
 }
 
-struct DatePickerSheet: View {
-    let userBookId: Int
-    let editionId: Int?
-    let onComplete: () -> Void
-    
-    @Environment(\.dismiss) private var dismiss
-    @State private var selectedDate = Date()
-    @State private var currentReadId: Int?
-    @State private var startDateString: String?
-    @State private var isPickingEndDate = false
-    @State private var isSaving = false
-    @State private var hasSelectedStartDate = false
-    
-    private var dateFormatter: DateFormatter {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        df.timeZone = TimeZone(identifier: "UTC")
-        return df
-    }
-    
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 20) {
-                if isSaving {
-                    ProgressView("Saving...")
-                        .padding()
-                } else {
-                    VStack(spacing: 12) {
-                        Text(isPickingEndDate ? LocalizedStringKey("Select End Date") : LocalizedStringKey("Select Start Date"))
-                            .font(.headline)
-                        
-                        if isPickingEndDate {
-                            Text("Select when you finished reading, then tap Confirm")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                                .multilineTextAlignment(.center)
-                        } else {
-                            Text("Tap a date to mark when you started reading")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                    }
-                    .padding(.top)
-                    
-                    DatePicker(
-                        "",
-                        selection: $selectedDate,
-                        displayedComponents: .date
-                    )
-                    .datePickerStyle(.graphical)
-                    .padding()
-                    
-                    if isPickingEndDate {
-                        Button {
-                            Task {
-                                await handleEndDateConfirmation()
-                            }
-                        } label: {
-                            Text("Confirm End Date")
-                                .frame(maxWidth: .infinity)
-                                .padding()
-                                .background(Color.accentColor)
-                                .foregroundColor(.white)
-                                .cornerRadius(10)
-                        }
-                        .padding(.horizontal)
-                    }
-                    
-                    Spacer()
-                }
-            }
-            .navigationTitle("Add New Read")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                        onComplete()
-                    }
-                }
-            }
-            .onChange(of: selectedDate) { _, newDate in
-                if !isPickingEndDate && !hasSelectedStartDate {
-                    // First selection: automatically set start date
-                    hasSelectedStartDate = true
-                    Task {
-                        await handleStartDateSelection(newDate)
-                    }
-                }
-            }
-        }
-    }
-    
-    private func handleStartDateSelection(_ date: Date) async {
-        print("📅 handleStartDateSelection called - date: \(date)")
-        guard !isSaving else {
-            print("⏸️ Already saving, ignoring click")
-            return
-        }
-        
-        await MainActor.run { isSaving = true }
-        
-        let dateString = dateFormatter.string(from: date)
-        print("📅 Date string: \(dateString)")
-        print("🎯 Creating new read with start date...")
-        
-        if let readId = await HardcoverService.insertReadingDate(
-            userBookId: userBookId,
-            startedAt: dateString,
-            editionId: editionId
-        ) {
-            print("✅ Got readId: \(readId), switching to end date picker")
-            await MainActor.run {
-                currentReadId = readId
-                startDateString = dateString  // Save the start date
-                isPickingEndDate = true
-                isSaving = false
-            }
-        } else {
-            print("❌ Failed to insert reading date")
-            await MainActor.run { isSaving = false }
-        }
-    }
-    
-    private func handleEndDateConfirmation() async {
-        print("📅 handleEndDateConfirmation called")
-        guard !isSaving else {
-            print("⏸️ Already saving, ignoring click")
-            return
-        }
-        
-        await MainActor.run { isSaving = true }
-        
-        let dateString = dateFormatter.string(from: selectedDate)
-        print("📅 End date string: \(dateString)")
-        print("🎯 Setting end date for readId: \(currentReadId ?? -1)")
-        
-        if let readId = currentReadId {
-            // First, get the current read to preserve the start date
-            let reads = await HardcoverService.fetchReadingDates(userBookId: userBookId)
-            let currentRead = reads.first(where: { $0.id == readId })
-            let preservedStartDate = currentRead?.startedAt ?? startDateString
-            
-            print("📅 Preserving start date: \(preservedStartDate ?? "nil")")
-            
-            let success = await HardcoverService.updateReadingDate(
-                readId: readId,
-                startedAt: preservedStartDate,  // Include the start date!
-                finishedAt: dateString,
-                editionId: editionId
-            )
-            print(success ? "✅ Successfully updated with end date" : "❌ Failed to update with end date")
-            await MainActor.run {
-                isSaving = false
-                if success {
-                    print("✅ Dismissing sheet and calling onComplete")
-                    dismiss()
-                    onComplete()
-                }
-            }
-        } else {
-            print("❌ No currentReadId available")
-            await MainActor.run { isSaving = false }
-        }
-    }
-}
-
 struct EditDatePickerSheet: View {
     let userBookId: Int
     let editionId: Int?
-    let read: HardcoverService.ReadingDate
+    let read: HardcoverService.ReadingDate?
     let onComplete: () -> Void
     
     @Environment(\.dismiss) private var dismiss
@@ -360,24 +194,19 @@ struct EditDatePickerSheet: View {
     @State private var isSaving = false
     @State private var showDeleteConfirmation = false
     
-    init(userBookId: Int, editionId: Int?, read: HardcoverService.ReadingDate, onComplete: @escaping () -> Void) {
+    init(userBookId: Int, editionId: Int?, read: HardcoverService.ReadingDate?, onComplete: @escaping () -> Void) {
         self.userBookId = userBookId
         self.editionId = editionId
         self.read = read
         self.onComplete = onComplete
         
         // Initialize state with current values
-        _startDate = State(initialValue: read.startDate ?? Date())
-        _endDate = State(initialValue: read.endDate)
+        _startDate = State(initialValue: read?.startDate ?? read?.endDate ?? Date())
+        _endDate = State(initialValue: read?.endDate)
     }
     
-    private var dateFormatter: DateFormatter {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        df.timeZone = TimeZone(identifier: "UTC")
-        return df
-    }
-    
+    @State private var failure: String?
+
     var body: some View {
         NavigationStack {
             Form {
@@ -385,6 +214,7 @@ struct EditDatePickerSheet: View {
                     DatePicker(
                         "Start Date",
                         selection: $startDate,
+                        in: ...(endDate ?? Date()),
                         displayedComponents: .date
                     )
                     .datePickerStyle(.graphical)
@@ -395,7 +225,7 @@ struct EditDatePickerSheet: View {
                         get: { endDate != nil },
                         set: { isOn in
                             if isOn && endDate == nil {
-                                endDate = Date()
+                                endDate = max(startDate, Date())
                             } else if !isOn {
                                 endDate = nil
                             }
@@ -409,13 +239,14 @@ struct EditDatePickerSheet: View {
                                 get: { endDate ?? Date() },
                                 set: { endDate = $0 }
                             ),
+                            in: Calendar.current.startOfDay(for: startDate)...,
                             displayedComponents: .date
                         )
                         .datePickerStyle(.graphical)
                     }
                 }
                 
-                Section {
+                if read != nil {
                     Button(role: .destructive) {
                         showDeleteConfirmation = true
                     } label: {
@@ -424,18 +255,23 @@ struct EditDatePickerSheet: View {
                     }
                 }
             }
-            .navigationTitle("Edit Read")
+            .disabled(isSaving)
+            .interactiveDismissDisabled(isSaving)
+            .navigationTitle(read == nil ? LocalizedStringKey("Add New Read") : LocalizedStringKey("Edit Read"))
+            .alert("Action failed", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(failure ?? "") }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
+                    Button("Cancel", systemImage: "xmark") {
                         dismiss()
-                    }
+                    }.disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+                    Button("Save", systemImage: "checkmark") {
                         Task {
-                            await saveChanges()
+                            await commit(delete: false)
                         }
                     }
                     .disabled(isSaving)
@@ -445,7 +281,7 @@ struct EditDatePickerSheet: View {
                 Button("Cancel", role: .cancel) { }
                 Button("Delete", role: .destructive) {
                     Task {
-                        await deleteRead()
+                        await commit(delete: true)
                     }
                 }
             } message: {
@@ -465,51 +301,21 @@ struct EditDatePickerSheet: View {
         }
     }
     
-    private func saveChanges() async {
-        await MainActor.run { isSaving = true }
-        
-        let startDateString = dateFormatter.string(from: startDate)
-        let endDateString = endDate.map { dateFormatter.string(from: $0) }
-        
-        print("📝 Editing read \(read.id): start=\(startDateString), end=\(endDateString ?? "nil")")
-        
-        let success = await HardcoverService.updateReadingDate(
-            readId: read.id,
-            startedAt: startDateString,
-            finishedAt: endDateString,
-            editionId: editionId
-        )
-        
-        await MainActor.run {
-            isSaving = false
-            if success {
-                print("✅ Successfully updated read")
-                dismiss()
-                onComplete()
+    @MainActor private func commit(delete: Bool) async {
+        guard !isSaving else { return }
+        isSaving = true
+        defer { isSaving = false }
+        do {
+            if delete {
+                guard let read, await HardcoverService.deleteReadingDate(readId: read.id) else {
+                    throw HardcoverNetworkError.invalidResponse
+                }
             } else {
-                print("❌ Failed to update read")
+                try await ReadingRecordAPI.saveDates(id: userBookId, readID: read?.id, edition: editionId,
+                    start: ReleaseDate.localDay(startDate), end: endDate.map { ReleaseDate.localDay($0) })
             }
-        }
+            dismiss()
+            onComplete()
+        } catch { failure = error.localizedDescription }
     }
-    
-    private func deleteRead() async {
-        await MainActor.run { isSaving = true }
-        
-        let success = await HardcoverService.deleteReadingDate(readId: read.id)
-        
-        await MainActor.run {
-            isSaving = false
-            if success {
-                print("✅ Successfully deleted read")
-                dismiss()
-                onComplete()
-            } else {
-                print("❌ Failed to delete read")
-            }
-        }
-    }
-}
-
-#Preview {
-    ReadingDatesView(userBookId: 123, editionId: 456)
 }

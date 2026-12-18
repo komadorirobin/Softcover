@@ -15,10 +15,15 @@ struct BookShareView: View {
         NavigationStack {
             Form {
                 Section {
-                    BookShareCard(book: book, metadata: metadata, cover: cover,
+                    GeometryReader { geometry in
+                        BookShareCard(book: book, metadata: metadata, cover: cover,
                                   includeDescription: includeDescription,
                                   includeTags: includeTags, compact: compact)
-                        .frame(maxWidth: .infinity)
+                            .frame(width: 900, height: compact ? 760 : 1100)
+                            .scaleEffect(geometry.size.width / 900, anchor: .topLeading)
+                    }
+                        .aspectRatio(900 / (compact ? 760 : 1100), contentMode: .fit)
+                        .clipped()
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                 }
@@ -34,7 +39,7 @@ struct BookShareView: View {
             }
             .navigationTitle("Share Book")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
             .task { await loadCover() }
             .sheet(isPresented: Binding(get: { rendered != nil }, set: { if !$0 { rendered = nil } })) {
                 if let rendered { ActivityShare(items: [rendered]) }

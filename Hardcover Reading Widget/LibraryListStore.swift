@@ -3,6 +3,16 @@ import SwiftUI
 @MainActor
 final class LibraryListStore: ObservableObject {
     @Published private(set) var books: [BookProgress] = []
+    @Published private var hiddenIDs = Set<String>()
+    var visibleBooks: [BookProgress] {
+        hiddenIDs.isEmpty ? books : books.filter { !hiddenIDs.contains($0.id) }
+    }
+    var belongsToCurrentAccount: Bool { !account.isEmpty && account == HardcoverConfig.accountIdentifier }
+
+    // Keep the original row, order, pagination and cache intact throughout the undo window.
+    func stageRemoval(id: String) { hiddenIDs.insert(id) }
+    func cancelRemoval(id: String) { hiddenIDs.remove(id) }
+
     @Published private(set) var isLoading = false
     @Published private(set) var isLoadingMore = false
     @Published private(set) var hasMore = true
@@ -19,6 +29,7 @@ final class LibraryListStore: ObservableObject {
     func reset() {
         generation = UUID()
         books = []
+        hiddenIDs.removeAll()
         offset = 0
         hasMore = true
         loaded = false
@@ -71,7 +82,8 @@ final class LibraryListStore: ObservableObject {
             let page = try await LibraryAPI.page(status: status, offset: offset, username: username)
             try Task.checkCancellation()
             guard generation == request, account == HardcoverConfig.accountIdentifier else { return }
-            books = unique(books + page.books)
+            var seen = Set(books.map(\.id))
+            books.append(contentsOf: page.books.filter { seen.insert($0.id).inserted })
             offset = page.nextOffset
             hasMore = page.hasMore
             persist()
@@ -84,22 +96,48 @@ final class LibraryListStore: ObservableObject {
 
     func ensureAllLoaded() async {
         if !loaded { await load() }
-        while !Task.isCancelled && hasMore && error == nil {
+        let request = generation
+        while !Task.isCancelled, request == generation, account == HardcoverConfig.accountIdentifier,
+              hasMore, error == nil {
             if isLoading || isLoadingMore {
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            } else { await loadMore() }
+            } else {
+                guard loaded else { return }
+                let previous = offset
+                await loadMore()
+                guard offset > previous else { return }
+            }
         }
+    }
+
+    // A widget progress notification refers to an already persisted snapshot.
+    // Merge once without repeatedly decoding and rewriting the same defaults.
+    func applySnapshot(_ snapshot: [BookProgress]) {
+        guard username == nil, belongsToCurrentAccount else { return }
+        let byID = Dictionary(snapshot.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let merged = books.map { book in
+            guard var replacement = byID[book.id] else { return book }
+            if replacement.coverImageData == nil, replacement.coverImageUrl == book.coverImageUrl {
+                replacement.coverImageData = book.coverImageData
+            }
+            return replacement
+        }
+        if merged != books { books = merged }
     }
 
     func apply(book: BookProgress) {
         guard account == HardcoverConfig.accountIdentifier else { return }
         guard book.statusId == nil || book.statusId == status else { remove(id: book.id); return }
-        if let index = books.firstIndex(where: { $0.id == book.id }) { books[index] = book }
+        if let index = books.firstIndex(where: { $0.id == book.id }) {
+            guard books[index] != book else { return }
+            books[index] = book
+        }
         if username == nil { LibrarySnapshot.update(book: book) }
     }
 
     func remove(id: String) {
         guard account == HardcoverConfig.accountIdentifier else { return }
+        hiddenIDs.remove(id)
         if let index = books.firstIndex(where: { $0.id == id }) {
             books.remove(at: index)
             offset = max(0, offset - 1)

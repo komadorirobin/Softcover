@@ -245,7 +245,7 @@ struct AppearanceSettingsView: View {
                 TipJarView()
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Close") { showingSupporterPack = false }
+                            Button("Close", systemImage: "xmark") { showingSupporterPack = false }
                         }
                     }
             }

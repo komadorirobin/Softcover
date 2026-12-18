@@ -156,7 +156,7 @@ enum WidgetSnapshotStore {
         lock.lock()
         defer { lock.unlock() }
         let current = self.token(kind: token.kind, variant: token.variant)
-        guard !HardcoverConfig.apiKey.isEmpty, token.account == self.token(kind: token.kind).account,
+        guard !HardcoverConfig.apiKey.isEmpty, token.account == current.account,
               let data = AppGroup.defaults.data(forKey: key(token)), data.count <= maximumBytes,
               let value = try? JSONDecoder().decode(Value<Payload>.self, from: data),
               Date().timeIntervalSince(value.date) >= 0, Date().timeIntervalSince(value.date) < maxAge,

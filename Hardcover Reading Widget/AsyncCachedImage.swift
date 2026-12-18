@@ -103,104 +103,105 @@ public enum AsyncCachedImageTools {
     }
     
     // Prefetch-stöd
+    @available(*, deprecated, message: "Use prefetch(urls:maxPixel:pixelUnit:scale:traitCollection:) with the destination view's traits")
     public static func prefetch(urls: [URL], maxPixel: Int? = nil, pixelUnit: AsyncCachedImagePixelUnit = .points, scale: CGFloat = 0) {
-        guard !urls.isEmpty else { return }
-        let cfg = configuration
-        Task(priority: cfg.taskPriority) {
-            let resolvedScale = scale > 0 ? scale : await defaultDisplayScale()
-            for url in urls {
-                if Task.isCancelled { return }
-                await prefetchOne(url: url, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: resolvedScale, cfg: cfg)
-            }
-        }
-    }
-    
-    public static func prefetch(requests: [URLRequest], maxPixel: Int? = nil, pixelUnit: AsyncCachedImagePixelUnit = .points, scale: CGFloat = 0) {
-        guard !requests.isEmpty else { return }
-        let cfg = configuration
-        Task(priority: cfg.taskPriority) {
-            let resolvedScale = scale > 0 ? scale : await defaultDisplayScale()
-            for req in requests {
-                if Task.isCancelled { return }
-                guard let url = req.url else { continue }
-                await prefetchOne(request: req, url: url, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: resolvedScale, cfg: cfg)
-            }
-        }
+        prefetch(urls: urls, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: scale, traitCollection: .current)
     }
 
-    @MainActor
-    private static func defaultDisplayScale() -> CGFloat {
-        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.scale }.first ?? 2
+    public static func prefetch(urls: [URL], maxPixel: Int? = nil, pixelUnit: AsyncCachedImagePixelUnit = .points, scale: CGFloat = 0, traitCollection: UITraitCollection) {
+        prefetch(requests: urls.map { URLRequest(url: $0) }, maxPixel: maxPixel, pixelUnit: pixelUnit,
+                 scale: scale, traitCollection: traitCollection)
     }
-    
-    private static func prefetchOne(url: URL, maxPixel: Int?, pixelUnit: AsyncCachedImagePixelUnit, scale: CGFloat, cfg: AsyncCachedImageConfiguration) async {
-        let processedKey = cacheKeyProcessed(url: url, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: Int(scale.rounded()))
-        let originalKey = cacheKeyOriginal(url: url)
-        
-        if MemoryImageCache.shared.image(forKey: processedKey) != nil { return }
-        if let img = await DiskCache.shared.loadImage(forKey: processedKey) {
-            MemoryImageCache.shared.store(image: img, forKey: processedKey)
-            return
-        }
-        if let data = await DiskCache.shared.loadData(forKey: originalKey) {
-            if let processed = await downsampledImage(data: data, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: scale) {
-                await DiskCache.shared.storeImage(processed, forKey: processedKey)
-                MemoryImageCache.shared.store(image: processed, forKey: processedKey)
-                return
-            } else if let ui = UIImage(data: data) {
-                await DiskCache.shared.storeImage(ui, forKey: processedKey)
-                MemoryImageCache.shared.store(image: ui, forKey: processedKey)
-                return
+
+    @available(*, deprecated, message: "Use prefetch(requests:maxPixel:pixelUnit:scale:traitCollection:) with the destination view's traits")
+    public static func prefetch(requests: [URLRequest], maxPixel: Int? = nil, pixelUnit: AsyncCachedImagePixelUnit = .points, scale: CGFloat = 0) {
+        prefetch(requests: requests, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: scale, traitCollection: .current)
+    }
+
+    public static func prefetch(requests: [URLRequest], maxPixel: Int? = nil, pixelUnit: AsyncCachedImagePixelUnit = .points, scale: CGFloat = 0, traitCollection: UITraitCollection) {
+        guard !requests.isEmpty else { return }
+        let cfg = configuration
+        let resolvedScale = scale > 0 ? scale : traitCollection.displayScale
+        Task(priority: cfg.taskPriority) {
+            for req in requests {
+                if Task.isCancelled { return }
+                _ = try? await CoverImageCache.load(req, maxPixel: maxPixel, pixelUnit: pixelUnit,
+                                                   scale: resolvedScale, configuration: cfg)
             }
-        }
-        do {
-            let data = try await RequestCoalescer.shared.fetch(url: url, session: cfg.session, retries: cfg.retryCount, delay: cfg.retryDelay)
-            await DiskCache.shared.storeData(data, forKey: originalKey)
-            if let processed = await downsampledImage(data: data, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: scale) {
-                await DiskCache.shared.storeImage(processed, forKey: processedKey)
-                MemoryImageCache.shared.store(image: processed, forKey: processedKey)
-            } else if let ui = UIImage(data: data) {
-                await DiskCache.shared.storeImage(ui, forKey: processedKey)
-                MemoryImageCache.shared.store(image: ui, forKey: processedKey)
-            }
-        } catch {
-            // Ignorera tysta prefetch-fel
         }
     }
-    
-    private static func prefetchOne(request: URLRequest, url: URL, maxPixel: Int?, pixelUnit: AsyncCachedImagePixelUnit, scale: CGFloat, cfg: AsyncCachedImageConfiguration) async {
-        let processedKey = cacheKeyProcessed(url: url, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: Int(scale.rounded()))
-        let originalKey = cacheKeyOriginal(url: url)
-        
-        if MemoryImageCache.shared.image(forKey: processedKey) != nil { return }
-        if let img = await DiskCache.shared.loadImage(forKey: processedKey) {
-            MemoryImageCache.shared.store(image: img, forKey: processedKey)
-            return
-        }
-        if let data = await DiskCache.shared.loadData(forKey: originalKey) {
-            if let processed = await downsampledImage(data: data, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: scale) {
-                await DiskCache.shared.storeImage(processed, forKey: processedKey)
-                MemoryImageCache.shared.store(image: processed, forKey: processedKey)
-                return
-            } else if let ui = UIImage(data: data) {
-                await DiskCache.shared.storeImage(ui, forKey: processedKey)
-                MemoryImageCache.shared.store(image: ui, forKey: processedKey)
-                return
+}
+
+// MARK: - Shared path for visible covers and prefetching
+enum CoverImageCache {
+    static func load(_ request: URLRequest, maxPixel: Int?, pixelUnit: AsyncCachedImagePixelUnit, scale: CGFloat,
+                     configuration: AsyncCachedImageConfiguration,
+                     progress: (@MainActor @Sendable (Double) -> Void)? = nil) async throws -> UIImage {
+        guard let url = request.url else { throw URLError(.badURL) }
+        let scale = max(1, scale.rounded())
+        // A URL by itself cannot identify a request with custom headers or a body.
+        let cacheable = request.httpMethod == "GET" && request.httpBody == nil && request.httpBodyStream == nil
+            && (request.allHTTPHeaderFields ?? [:]).isEmpty
+        let key = cacheKeyProcessed(url: url, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: Int(scale))
+        let original = cacheKeyOriginal(url: url)
+        if cacheable {
+            if let image = MemoryImageCache.shared.image(forKey: key) { return image }
+            if let image = await DiskCache.shared.loadImage(forKey: key) {
+                MemoryImageCache.shared.store(image: image, forKey: key)
+                return image
+            }
+            if let data = await DiskCache.shared.loadData(forKey: original) {
+                try Task.checkCancellation()
+                if let image = await downsampledImage(data: data, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: scale) {
+                    try Task.checkCancellation()
+                    MemoryImageCache.shared.store(image: image, forKey: key)
+                    await DiskCache.shared.storeImage(image, forKey: key)
+                    return image
+                }
+                await DiskCache.shared.remove(forKey: original)
             }
         }
-        do {
-            let data = try await RequestCoalescer.shared.fetch(request: request, session: cfg.session, retries: cfg.retryCount, delay: cfg.retryDelay)
-            await DiskCache.shared.storeData(data, forKey: originalKey)
-            if let processed = await downsampledImage(data: data, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: scale) {
-                await DiskCache.shared.storeImage(processed, forKey: processedKey)
-                MemoryImageCache.shared.store(image: processed, forKey: processedKey)
-            } else if let ui = UIImage(data: data) {
-                await DiskCache.shared.storeImage(ui, forKey: processedKey)
-                MemoryImageCache.shared.store(image: ui, forKey: processedKey)
+        try Task.checkCancellation()
+        let data: Data
+        if let progress {
+            let (bytes, response) = try await configuration.session.bytes(for: request)
+            try validateImageResponse(response)
+            let expected = response.expectedContentLength
+            var buffer = Data()
+            if expected > 0 {
+                buffer.reserveCapacity(Int(min(expected, 4 * 1024 * 1024)))
+                await progress(0)
             }
-        } catch {
-            // Ignorera tysta prefetch-fel
+            var lastReported = 0
+            let interval = max(16_384, Int(expected / 100))
+            for try await byte in bytes {
+                try Task.checkCancellation()
+                buffer.append(byte)
+                if expected > 0, buffer.count - lastReported >= interval {
+                    lastReported = buffer.count
+                    await progress(min(1, Double(buffer.count) / Double(expected)))
+                }
+            }
+            data = buffer
+        } else if cacheable {
+            data = try await RequestCoalescer.shared.fetch(request: request, session: configuration.session,
+                retries: configuration.retryCount, delay: configuration.retryDelay)
+        } else {
+            data = try await fetchWithRetry(request: request, session: configuration.session,
+                retries: configuration.retryCount, delay: configuration.retryDelay)
         }
+        try Task.checkCancellation()
+        guard let image = await downsampledImage(data: data, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: scale) else {
+            configuration.session.configuration.urlCache?.removeCachedResponse(for: request)
+            throw URLError(.cannotDecodeContentData)
+        }
+        try Task.checkCancellation()
+        if cacheable {
+            MemoryImageCache.shared.store(image: image, forKey: key)
+            await DiskCache.shared.storeData(data, forKey: original)
+            await DiskCache.shared.storeImage(image, forKey: key)
+        }
+        return image
     }
 }
 
@@ -342,6 +343,9 @@ public struct AsyncCachedImage<Content: View, Placeholder: View>: View {
         .onChange(of: request) { _, newReq in
             loader.update(url: newReq?.url, request: newReq, maxPixel: maxPixel, pixelUnit: pixelUnit, dataFallback: dataFallback)
         }
+        .onChange(of: pixelUnit) { _, _ in
+            loader.update(url: url, request: request, maxPixel: maxPixel, pixelUnit: pixelUnit, dataFallback: dataFallback)
+        }
         .onChange(of: maxPixel) { _, _ in
             loader.update(url: url, request: request, maxPixel: maxPixel, pixelUnit: pixelUnit, dataFallback: dataFallback)
         }
@@ -387,7 +391,8 @@ private final class ImageLoader: ObservableObject {
         let shouldReload = url?.absoluteString != currentURL?.absoluteString
             || maxPixel != currentMaxPixel
             || pixelUnit != currentPixelUnit
-            || request?.url?.absoluteString != currentRequest?.url?.absoluteString
+            || request != currentRequest
+            || request?.allHTTPHeaderFields != currentRequest?.allHTTPHeaderFields
         currentURL = url
         currentRequest = request
         currentMaxPixel = maxPixel
@@ -417,201 +422,40 @@ private final class ImageLoader: ObservableObject {
         guard image == nil else { return }
         guard let url = currentURL else { return } // endast fallback
         
-        let scale = Int(currentDisplayScale.rounded())
-        let processedKey = cacheKeyProcessed(url: url, maxPixel: currentMaxPixel, pixelUnit: currentPixelUnit, scale: scale)
-        let originalKey = cacheKeyOriginal(url: url)
-        
-        // Minnescache (processed)
-        if let cached = MemoryImageCache.shared.image(forKey: processedKey) {
-            self.image = cached
-            self.phase = .success(Image(uiImage: cached))
-            self.isShowingFinalImage = true
-            progressBinding?.wrappedValue = 1.0
-            return
-        }
-        
-        // Asynkron laddning (disk + nät)
-        task?.cancel()
-        task = Task(priority: configuration.taskPriority) { [weak self] in
-            guard let self else { return }
-            let expectedKey = processedKey
-            
-            // 1) Diskcache: processed image
-            if let diskImage = await DiskCache.shared.loadImage(forKey: expectedKey) {
+        let request = currentRequest ?? URLRequest(url: url)
+        let maxPixel = currentMaxPixel
+        let pixelUnit = currentPixelUnit
+        let scale = currentDisplayScale
+        let configuration = configuration
+        var progress: (@MainActor @Sendable (Double) -> Void)?
+        if progressBinding != nil {
+            progress = { [weak self] value in
                 guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    MemoryImageCache.shared.store(image: diskImage, forKey: expectedKey)
-                    if expectedKey == self.makeCacheKeyProcessed(url: self.currentURL ?? url, maxPixel: self.currentMaxPixel, pixelUnit: self.currentPixelUnit, scale: scale) {
-                        self.image = diskImage
-                        self.phase = .success(Image(uiImage: diskImage))
-                        self.isShowingFinalImage = true
-                        self.fallback = nil
-                        self.progressBinding?.wrappedValue = 1.0
-                    }
-                }
-                return
+                self?.phase = .progress(value)
+                self?.progressBinding?.wrappedValue = value
             }
-            
-            // 2) Diskcache: original data -> downsample/decode
-            if let originalData = await DiskCache.shared.loadData(forKey: originalKey) {
-                if Task.isCancelled { return }
-                if let processed = await downsampledImage(data: originalData, maxPixel: self.currentMaxPixel, pixelUnit: self.currentPixelUnit, scale: CGFloat(scale)) {
-                    if Task.isCancelled { return }
-                    await DiskCache.shared.storeImage(processed, forKey: expectedKey)
-                    await MainActor.run {
-                        MemoryImageCache.shared.store(image: processed, forKey: expectedKey)
-                        if expectedKey == self.makeCacheKeyProcessed(url: self.currentURL ?? url, maxPixel: self.currentMaxPixel, pixelUnit: self.currentPixelUnit, scale: scale) {
-                            self.image = processed
-                            self.phase = .success(Image(uiImage: processed))
-                            self.isShowingFinalImage = true
-                            self.fallback = nil
-                            self.progressBinding?.wrappedValue = 1.0
-                        }
-                    }
-                    return
-                } else if let ui = UIImage(data: originalData) {
-                    await DiskCache.shared.storeImage(ui, forKey: expectedKey)
-                    await MainActor.run {
-                        MemoryImageCache.shared.store(image: ui, forKey: expectedKey)
-                        if expectedKey == self.makeCacheKeyProcessed(url: self.currentURL ?? url, maxPixel: self.currentMaxPixel, pixelUnit: self.currentPixelUnit, scale: scale) {
-                            self.image = ui
-                            self.phase = .success(Image(uiImage: ui))
-                            self.isShowingFinalImage = true
-                            self.fallback = nil
-                            self.progressBinding?.wrappedValue = 1.0
-                        }
-                    }
-                    return
-                }
-            }
-            
-            // 3) Nätverk
+        }
+        task?.cancel()
+        task = Task(priority: configuration.taskPriority) { [weak self, progress] in
             do {
-                // Om vi har en progressBinding: använd bytes(for:) och rapportera progress. Annars koalescera.
-                if let progressBinding = self.progressBinding {
-                    let req = self.currentRequest ?? URLRequest(url: url)
-                    let (bytes, response) = try await self.configuration.session.bytes(for: req)
-                    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                        throw URLError(.badServerResponse)
-                    }
-                    let expected = response.expectedContentLength
-                    var received = 0
-                    var reportedBytes = 0
-                    var collected: [UInt8] = []
-                    if expected > 0 {
-                        collected.reserveCapacity(Int(expected))
-                        await MainActor.run {
-                            self.phase = .progress(0.0)
-                            progressBinding.wrappedValue = 0.0
-                        }
-                    }
-                    
-                    for try await byte in bytes {
-                        if Task.isCancelled { return }
-                        collected.append(byte)
-                        received += 1
-                        if expected > 0 && (received - reportedBytes >= max(16_384, Int(expected / 100)) || received == expected) {
-                            reportedBytes = received
-                            let p = min(1.0, Double(received) / Double(expected))
-                            await MainActor.run {
-                                self.phase = .progress(p)
-                                progressBinding.wrappedValue = p
-                            }
-                        }
-                    }
-                    
-                    let buffer = Data(collected)
-                    
-                    // Lagra originaldata oförändrad
-                    await DiskCache.shared.storeData(buffer, forKey: originalKey)
-                    
-                    if let processed = await downsampledImage(data: buffer, maxPixel: self.currentMaxPixel, pixelUnit: self.currentPixelUnit, scale: CGFloat(scale)) {
-                        if Task.isCancelled { return }
-                        await DiskCache.shared.storeImage(processed, forKey: expectedKey)
-                        await MainActor.run {
-                            MemoryImageCache.shared.store(image: processed, forKey: expectedKey)
-                            if expectedKey == self.makeCacheKeyProcessed(url: self.currentURL ?? url, maxPixel: self.currentMaxPixel, pixelUnit: self.currentPixelUnit, scale: scale) {
-                                self.image = processed
-                                self.phase = .success(Image(uiImage: processed))
-                                self.isShowingFinalImage = true
-                                self.fallback = nil
-                                progressBinding.wrappedValue = 1.0
-                            }
-                        }
-                    } else if let ui = UIImage(data: buffer) {
-                        await DiskCache.shared.storeImage(ui, forKey: expectedKey)
-                        await MainActor.run {
-                            MemoryImageCache.shared.store(image: ui, forKey: expectedKey)
-                            if expectedKey == self.makeCacheKeyProcessed(url: self.currentURL ?? url, maxPixel: self.currentMaxPixel, pixelUnit: self.currentPixelUnit, scale: scale) {
-                                self.image = ui
-                                self.phase = .success(Image(uiImage: ui))
-                                self.isShowingFinalImage = true
-                                self.fallback = nil
-                                progressBinding.wrappedValue = 1.0
-                            }
-                        }
-                    }
-                } else {
-                    // Koalescerad fetch (snabbast när man inte behöver progress)
-                    let data: Data
-                    if let req = self.currentRequest {
-                        data = try await RequestCoalescer.shared.fetch(request: req, session: self.configuration.session, retries: self.configuration.retryCount, delay: self.configuration.retryDelay)
-                    } else {
-                        data = try await RequestCoalescer.shared.fetch(url: url, session: self.configuration.session, retries: self.configuration.retryCount, delay: self.configuration.retryDelay)
-                    }
-                    if Task.isCancelled { return }
-                    
-                    await DiskCache.shared.storeData(data, forKey: originalKey)
-                    
-                    if let processed = await downsampledImage(data: data, maxPixel: self.currentMaxPixel, pixelUnit: self.currentPixelUnit, scale: CGFloat(scale)) {
-                        if Task.isCancelled { return }
-                        await DiskCache.shared.storeImage(processed, forKey: expectedKey)
-                        await MainActor.run {
-                            MemoryImageCache.shared.store(image: processed, forKey: expectedKey)
-                            if expectedKey == self.makeCacheKeyProcessed(url: self.currentURL ?? url, maxPixel: self.currentMaxPixel, pixelUnit: self.currentPixelUnit, scale: scale) {
-                                self.image = processed
-                                self.phase = .success(Image(uiImage: processed))
-                                self.isShowingFinalImage = true
-                                self.fallback = nil
-                                self.progressBinding?.wrappedValue = 1.0
-                            }
-                        }
-                    } else if let ui = UIImage(data: data) {
-                        await DiskCache.shared.storeImage(ui, forKey: expectedKey)
-                        await MainActor.run {
-                            MemoryImageCache.shared.store(image: ui, forKey: expectedKey)
-                            if expectedKey == self.makeCacheKeyProcessed(url: self.currentURL ?? url, maxPixel: self.currentMaxPixel, pixelUnit: self.currentPixelUnit, scale: scale) {
-                                self.image = ui
-                                self.phase = .success(Image(uiImage: ui))
-                                self.isShowingFinalImage = true
-                                self.fallback = nil
-                                self.progressBinding?.wrappedValue = 1.0
-                            }
-                        }
-                    }
-                }
+                let image = try await CoverImageCache.load(request, maxPixel: maxPixel, pixelUnit: pixelUnit,
+                    scale: scale, configuration: configuration, progress: progress)
+                try Task.checkCancellation()
+                guard let self else { return }
+                self.image = image
+                self.phase = .success(Image(uiImage: image))
+                self.isShowingFinalImage = true
+                self.fallback = nil
+                self.progressBinding?.wrappedValue = 1
             } catch {
-                if Task.isCancelled { return }
-                await MainActor.run {
-                    self.phase = .failure(error)
-                }
+                guard !Task.isCancelled else { return }
+                self?.phase = .failure(error)
+                self?.progressBinding?.wrappedValue = nil
             }
         }
     }
-    
-    func cancel() {
-        task?.cancel()
-    }
-    
-    // Renamed to avoid clashing with the free functions and to prevent accidental recursion.
-    private func makeCacheKeyOriginal(url: URL) -> String {
-        cacheKeyOriginal(url: url)
-    }
-    
-    private func makeCacheKeyProcessed(url: URL, maxPixel: Int?, pixelUnit: AsyncCachedImagePixelUnit, scale: Int) -> String {
-        guard currentURL != nil else { return "" }
-        return cacheKeyProcessed(url: url, maxPixel: maxPixel, pixelUnit: pixelUnit, scale: Int(currentDisplayScale.rounded()))
-    }
+
+    func cancel() { task?.cancel() }
 }
 
 // MARK: - Helpers for keys (shared)
@@ -909,35 +753,22 @@ private actor DiskCache {
 // MARK: - Request coalescing
 private actor RequestCoalescer {
     static let shared = RequestCoalescer()
-    private var inFlight: [URL: Task<Data, Error>] = [:]
-    
-    func fetch(url: URL, session: URLSession, retries: Int, delay: TimeInterval) async throws -> Data {
-        if let task = inFlight[url] {
-            return try await task.value
-        }
-        let task = Task<Data, Error> {
-            defer { self.remove(url) }
-            return try await fetchWithRetry(url: url, session: session, retries: retries, delay: delay)
-        }
-        inFlight[url] = task
-        return try await task.value
+    private struct Key: Hashable {
+        let session: ObjectIdentifier
+        let url: URL
     }
-    
+    private var inFlight: [Key: Task<Data, Error>] = [:]
+
     func fetch(request: URLRequest, session: URLSession, retries: Int, delay: TimeInterval) async throws -> Data {
         guard let url = request.url else { throw URLError(.badURL) }
-        if let task = inFlight[url] {
-            return try await task.value
+        let key = Key(session: ObjectIdentifier(session), url: url)
+        if let task = inFlight[key] { return try await task.value }
+        let task = Task {
+            try await fetchWithRetry(request: request, session: session, retries: retries, delay: delay)
         }
-        let task = Task<Data, Error> {
-            defer { self.remove(url) }
-            return try await fetchWithRetry(request: request, session: session, retries: retries, delay: delay)
-        }
-        inFlight[url] = task
+        inFlight[key] = task
+        defer { inFlight[key] = nil }
         return try await task.value
-    }
-    
-    private func remove(_ url: URL) {
-        inFlight[url] = nil
     }
 }
 
@@ -978,44 +809,35 @@ private func downsampledImage(data: Data, maxPixel: Int?, pixelUnit: AsyncCached
 }
 
 // MARK: - Networking with retry
-private func fetchWithRetry(url: URL, session: URLSession, retries: Int, delay: TimeInterval) async throws -> Data {
-    var attempts = 0
-    var lastError: Error?
-    while attempts <= retries {
-        do {
-            let (data, response) = try await session.data(from: url)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                struct HTTPError: LocalizedError { let code: Int; var errorDescription: String? { "HTTP \(code)" } }
-                throw HTTPError(code: http.statusCode)
-            }
-            return data
-        } catch {
-            lastError = error
-            attempts += 1
-            if attempts > retries { break }
-            try? await Task.sleep(nanoseconds: UInt64((delay * pow(2, Double(attempts - 1))) * 1_000_000_000))
-        }
+private struct ImageHTTPError: LocalizedError {
+    let code: Int
+    var errorDescription: String? { "HTTP \(code)" }
+}
+
+private func validateImageResponse(_ response: URLResponse) throws {
+    if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+        throw ImageHTTPError(code: http.statusCode)
     }
-    throw lastError ?? URLError(.unknown)
 }
 
 private func fetchWithRetry(request: URLRequest, session: URLSession, retries: Int, delay: TimeInterval) async throws -> Data {
     var attempts = 0
-    var lastError: Error?
-    while attempts <= retries {
+    while true {
+        try Task.checkCancellation()
         do {
             let (data, response) = try await session.data(for: request)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                struct HTTPError: LocalizedError { let code: Int; var errorDescription: String? { "HTTP \(code)" } }
-                throw HTTPError(code: http.statusCode)
-            }
+            try validateImageResponse(response)
             return data
         } catch {
-            lastError = error
+            guard attempts < retries, request.httpMethod == "GET" else { throw error }
+            if let http = error as? ImageHTTPError {
+                guard http.code == 408 || (500...599).contains(http.code) else { throw error }
+            } else if let urlError = error as? URLError {
+                guard [.timedOut, .networkConnectionLost, .cannotConnectToHost].contains(urlError.code) else { throw error }
+            } else { throw error }
+            let wait = min(30, max(0, delay) * pow(2, Double(attempts)))
+            try await Task.sleep(for: .seconds(wait))
             attempts += 1
-            if attempts > retries { break }
-            try? await Task.sleep(nanoseconds: UInt64((delay * pow(2, Double(attempts - 1))) * 1_000_000_000))
         }
     }
-    throw lastError ?? URLError(.unknown)
 }

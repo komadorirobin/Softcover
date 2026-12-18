@@ -23,7 +23,7 @@ enum OfflineWriteOperation: Codable, Sendable {
 final class OfflineWriteQueue: ObservableObject {
     struct Item: Codable, Identifiable, Sendable {
         let id: UUID
-        let account: String
+        var account: String
         let createdAt: Date
         let operation: OfflineWriteOperation
         var attempts: Int?
@@ -44,9 +44,31 @@ final class OfflineWriteQueue: ObservableObject {
     private let storageKey = "OfflineWriteQueue.v1"
     private let maximumAttempts = 3
 
-    private init() {
-        items = AppGroup.defaults.data(forKey: storageKey).flatMap { try? JSONDecoder().decode([Item].self, from: $0) } ?? []
-        updateCounts()
+    private let defaults: UserDefaults
+    private let currentAccount: () -> String
+    private let execute: ((OfflineWriteOperation) async -> Bool)?
+    private var drainRequested = false
+
+    // Legacy accounts used their full Authorization header as the account ID.
+    // Never persist that value outside the Keychain.
+    static func storageKey(for account: String) -> String {
+        guard !account.isEmpty else { return "" }
+        return "sha256:" + HardcoverRequestScheduler.accountKey(account)
+    }
+
+    init(defaults: UserDefaults = AppGroup.defaults, currentAccount: @escaping () -> String = { HardcoverConfig.accountIdentifier },
+         monitorNetwork: Bool = true, execute: ((OfflineWriteOperation) async -> Bool)? = nil) {
+        self.defaults = defaults
+        self.currentAccount = currentAccount
+        self.execute = execute
+        items = defaults.data(forKey: storageKey).flatMap { try? JSONDecoder().decode([Item].self, from: $0) } ?? []
+        var migrated = false
+        for index in items.indices where !items[index].account.hasPrefix("sha256:") {
+            items[index].account = Self.storageKey(for: items[index].account)
+            migrated = true
+        }
+        if migrated { persist() } else { updateCounts() }
+        guard monitorNetwork else { return }
         monitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
                 guard let self else { return }
@@ -58,63 +80,95 @@ final class OfflineWriteQueue: ObservableObject {
     }
 
     func perform(_ operation: OfflineWriteOperation) async -> Bool {
-        if isOffline { enqueue(operation); return true }
-        if await performDirect(operation) { return true }
-        if isOffline { enqueue(operation); return true }
-        // Completion is deliberately replay-safe: every step is an idempotent
-        // update and finishBook de-duplicates the reading-history entry. Queue it
-        // after a transient-looking failure even if NWPath has not caught up yet.
-        if case .complete = operation { enqueue(operation); return true }
+        let account = currentAccount()
+        guard !account.isEmpty else { return false }
+        if isOffline { return enqueue(operation, account: account) }
+        let success = await run(operation, account: account)
+        guard account == currentAccount() else { return false }
+        if success { return true }
+        if isOffline { return enqueue(operation, account: account) }
+        if case .complete = operation { return enqueue(operation, account: account) }
         return false
     }
 
     func performProgress(_ request: ReadingProgressWriteRequest, fallback: BookProgress) async throws -> BookProgress {
-        if isOffline {
-            try ReadingProgressWriter.validate(request, against: fallback)
-            enqueue(.validatedProgress(request))
-            return fallback.withProgress(request.units)
-        }
-        do { return try await ReadingProgressWriter.write(request) }
-        catch {
-            if isOffline {
-                try ReadingProgressWriter.validate(request, against: fallback)
-                enqueue(.validatedProgress(request))
-                return fallback.withProgress(request.units)
+        let account = currentAccount()
+        guard !account.isEmpty else { throw HardcoverNetworkError.signIn }
+        if !isOffline {
+            do {
+                let updated = try await HardcoverWriteScope.$account.withValue(account) {
+                    try await ReadingProgressWriter.write(request)
+                }
+                guard currentAccount() == account else { throw HardcoverNetworkError.accountChanged }
+                return updated
+            } catch {
+                guard currentAccount() == account else { throw HardcoverNetworkError.accountChanged }
+                if !isOffline { throw error }
             }
-            throw error
+        }
+        try ReadingProgressWriter.validate(request, against: fallback)
+        guard enqueue(.validatedProgress(request), account: account) else { throw ReadingProgressWriter.Failure.saveFailed }
+        return fallback.withProgress(request.units)
+    }
+
+    private func run(_ operation: OfflineWriteOperation, account: String) async -> Bool {
+        await HardcoverWriteScope.$account.withValue(account) {
+            if let execute { return await execute(operation) }
+            return await performDirect(operation)
         }
     }
 
     func drain() async {
-        guard !draining, !isOffline else { return }
+        guard !isOffline else { return }
+        guard !draining else { drainRequested = true; return }
         retryTask?.cancel()
         retryTask = nil
         updateCounts()
-        draining = true; defer { draining = false }
-        let account = HardcoverConfig.accountIdentifier
-        let ids = items.filter { $0.account == account }.map(\.id)
+        draining = true
+        defer {
+            draining = false
+            if drainRequested {
+                drainRequested = false
+                Task { await self.drain() }
+            }
+        }
+        let account = currentAccount()
+        guard !account.isEmpty else { return }
+        let key = Self.storageKey(for: account)
+        let ids = items.filter { $0.account == key }.map(\.id)
         for id in ids {
-            if isOffline { break }
+            if isOffline || currentAccount() != account || Task.isCancelled { break }
             guard let index = items.firstIndex(where: { $0.id == id }) else { continue }
             if items[index].attemptCount >= maximumAttempts { continue }
             if let next = items[index].nextAttemptAt, next > Date() {
                 scheduleRetry(at: next)
                 break
             }
-            let succeeded = await performDirect(items[index].operation)
+            let operation = items[index].operation
+            let succeeded = await run(operation, account: account)
+            // While the write was suspended the queue may have been cleared or switched accounts.
+            guard let currentIndex = items.firstIndex(where: { $0.id == id }) else { continue }
             if succeeded {
-                items.remove(at: index)
+                items.remove(at: currentIndex)
                 persist()
+                if currentAccount() == account, execute == nil {
+                    switch operation {
+                    case .own, .unown: await OwnedEditionsStore.shared.load(refresh: true)
+                    case .progress, .validatedProgress: WidgetSync.libraryChanged(statuses: [2])
+                    case .rating, .review: break
+                    default: WidgetSync.libraryChanged(statuses: [1, 2, 3, 4, 5])
+                    }
+                }
                 continue
             }
-            guard let failedIndex = items.firstIndex(where: { $0.id == id }) else { continue }
-            let attempts = items[failedIndex].attemptCount + 1
-            items[failedIndex].attempts = attempts
-            items[failedIndex].nextAttemptAt = attempts < maximumAttempts
+            guard account == currentAccount(), !Task.isCancelled else { break }
+            let attempts = items[currentIndex].attemptCount + 1
+            items[currentIndex].attempts = attempts
+            items[currentIndex].nextAttemptAt = attempts < maximumAttempts
                 ? Date().addingTimeInterval(pow(3, Double(attempts - 1))) : nil
             persist()
             if attempts < maximumAttempts {
-                scheduleRetry(at: items[failedIndex].nextAttemptAt ?? Date())
+                scheduleRetry(at: items[currentIndex].nextAttemptAt ?? Date())
                 break
             }
         }
@@ -127,7 +181,8 @@ final class OfflineWriteQueue: ObservableObject {
     }
 
     func retryFailed() async {
-        for index in items.indices where items[index].account == HardcoverConfig.accountIdentifier {
+        let key = Self.storageKey(for: currentAccount())
+        for index in items.indices where items[index].account == key {
             items[index].attempts = nil
             items[index].nextAttemptAt = nil
         }
@@ -136,22 +191,29 @@ final class OfflineWriteQueue: ObservableObject {
     }
 
     func discardPendingForCurrentAccount() {
-        items.removeAll { $0.account == HardcoverConfig.accountIdentifier }
+        let key = Self.storageKey(for: currentAccount())
+        items.removeAll { $0.account == key }
         persist()
     }
 
-    private var currentItems: [Item] { items.filter { $0.account == HardcoverConfig.accountIdentifier } }
-    private func enqueue(_ operation: OfflineWriteOperation) {
-        items.append(Item(id: UUID(), account: HardcoverConfig.accountIdentifier, createdAt: Date(),
+    private func enqueue(_ operation: OfflineWriteOperation, account: String) -> Bool {
+        guard !account.isEmpty, account == currentAccount() else { return false }
+        items.append(Item(id: UUID(), account: Self.storageKey(for: account), createdAt: Date(),
                           operation: operation, attempts: nil, nextAttemptAt: nil))
-        persist()
+        guard persist() else { items.removeLast(); return false }
+        if !isOffline { scheduleRetry(at: Date().addingTimeInterval(1)) }
+        return true
     }
-    private func persist() {
-        if let data = try? JSONEncoder().encode(items) { AppGroup.defaults.set(data, forKey: storageKey) }
+    @discardableResult
+    private func persist() -> Bool {
+        guard let data = try? JSONEncoder().encode(items) else { return false }
+        defaults.set(data, forKey: storageKey)
         updateCounts()
+        return true
     }
     private func updateCounts() {
-        let current = currentItems
+        let key = Self.storageKey(for: currentAccount())
+        let current = items.filter { $0.account == key }
         pendingCount = current.filter { $0.attemptCount < maximumAttempts }.count
         failedCount = current.count - pendingCount
     }
@@ -160,6 +222,7 @@ final class OfflineWriteQueue: ObservableObject {
         let delay = max(0.1, date.timeIntervalSinceNow)
         retryTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            self?.retryTask = nil
             await self?.drain()
         }
     }
@@ -176,18 +239,17 @@ final class OfflineWriteQueue: ObservableObject {
         case let .delete(id):
             return await HardcoverService.deleteUserBook(userBookId: id)
         case let .add(bookID, editionID, statusID):
-            if statusID == 2 { return await HardcoverService.addBookToCurrentlyReading(bookId: bookID, editionId: editionID) }
-            if statusID == 1 { return await HardcoverService.addBookToWantToRead(bookId: bookID, editionId: editionID) }
-            guard await HardcoverService.addBookToWantToRead(bookId: bookID, editionId: editionID),
-                  let own = try? await LibraryAPI.ownBook(bookID: bookID, fresh: true), let id = own.userBookId else { return false }
-            return await HardcoverService.updateUserBookStatus(userBookId: id, statusId: statusID)
+            guard (1...5).contains(statusID) else { return false }
+            return await LibraryAPI.addBook(id: bookID, edition: editionID, status: statusID)
         case let .finish(id, edition, pages, current, actionAt):
             return await HardcoverService.finishBook(userBookId: id, editionId: edition, totalPages: pages, currentPage: current, rating: nil, actionAt: actionAt)
         case let .complete(bookID, knownUserBookID, editionID, targetUnits, audiobook, pages, current, actionAt,
                            ratingChanged, rating, review, spoilers):
-            var own = try? await LibraryAPI.ownBook(bookID: bookID, fresh: true)
+            var own: BookProgress?
+            do { own = try await LibraryAPI.ownBook(bookID: bookID, fresh: true) }
+            catch { return false }
             if own == nil {
-                guard await HardcoverService.addBookToWantToRead(bookId: bookID, editionId: editionID) else { return false }
+                guard knownUserBookID == nil, await HardcoverService.addBookToWantToRead(bookId: bookID, editionId: editionID) else { return false }
                 own = try? await LibraryAPI.ownBook(bookID: bookID, fresh: true)
             }
             guard let own, let id = own.userBookId,
@@ -195,11 +257,14 @@ final class OfflineWriteQueue: ObservableObject {
             // A previous attempt may have completed the read and then failed while
             // saving the rating or review. Do not finish it again on a later day.
             if own.statusId != 3 {
-                if targetUnits > own.currentUnits,
-                   !(await HardcoverService.updateProgress(userBookId: id, editionId: own.editionId ?? editionID,
-                        page: targetUnits, isAudiobook: audiobook, actionAt: actionAt)) { return false }
+                guard editionID == nil || own.editionId == nil || editionID == own.editionId,
+                      own.editionId == nil || own.isAudiobook == audiobook else { return false }
+                // Write final progress and finish date together. A retried status change
+                // must never open another reading session.
+                let units = targetUnits > own.currentUnits ? targetUnits : nil
                 guard await HardcoverService.finishBook(userBookId: id, editionId: own.editionId ?? editionID,
-                    totalPages: pages, currentPage: current, rating: nil, actionAt: actionAt) else { return false }
+                    totalPages: pages, currentPage: current, rating: nil, actionAt: actionAt,
+                    finalUnits: units, audio: audiobook) else { return false }
             }
             if ratingChanged, !(await HardcoverService.updateUserBookRating(userBookId: id, rating: rating)) { return false }
             if let review, !review.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -212,7 +277,18 @@ final class OfflineWriteQueue: ObservableObject {
         case let .own(editionID, book):
             return (try? await OwnedEditionsService.mark(editionID: editionID, fallbackBook: book)) != nil
         case let .unown(listBookID):
-            do { try await OwnedEditionsService.remove(listBookID: listBookID); return true }
+            do {
+                var resolvedID = listBookID
+                // Offline additions use a negative edition ID until the server supplies a list ID.
+                if listBookID < 0 {
+                    guard listBookID != Int.min else { return false }
+                    let entries = try await OwnedEditionsService.fetch()
+                    guard let entry = entries.first(where: { $0.editionID == -listBookID }) else { return true }
+                    resolvedID = entry.id
+                }
+                try await OwnedEditionsService.remove(listBookID: resolvedID)
+                return true
+            }
             catch { return false }
         }
     }
@@ -224,9 +300,13 @@ struct OfflineQueueBanner: View {
         if queue.isOffline || queue.pendingCount > 0 || queue.failedCount > 0 {
             HStack(spacing: 8) {
                 Image(systemName: queue.isOffline ? "wifi.slash" : queue.failedCount > 0 ? "exclamationmark.triangle" : "arrow.triangle.2.circlepath")
-                Text(queue.isOffline ? "Offline — changes will sync later" : queue.failedCount > 0
-                     ? "\(queue.failedCount) change\(queue.failedCount == 1 ? "" : "s") need attention"
-                     : "Syncing \(queue.pendingCount) change\(queue.pendingCount == 1 ? "" : "s")…")
+                Group {
+                    if queue.isOffline { Text("Offline — changes will sync later") }
+                    else if queue.failedCount == 1 { Text("1 change needs attention") }
+                    else if queue.failedCount > 1 { Text("\(queue.failedCount) changes need attention") }
+                    else if queue.pendingCount == 1 { Text("Syncing 1 change…") }
+                    else { Text("Syncing \(queue.pendingCount) changes…") }
+                }
                     .font(.caption.weight(.medium))
                 Spacer()
                 if !queue.isOffline && queue.failedCount > 0 {

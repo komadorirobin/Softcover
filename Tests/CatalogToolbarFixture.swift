@@ -43,7 +43,8 @@ final class ToolbarFixtureProtocol: URLProtocol {
             : ["data": ["me": [["roles": roles]]]]
         var status = mode == "scope-error" ? 403 : 200
         var headers: [String: String] = [:]
-        if CommandLine.arguments.contains(where: { $0.hasPrefix("editor") || $0.hasPrefix("edition") }) {
+        if CommandLine.arguments.contains(where: { $0.hasPrefix("editor") || $0.hasPrefix("edition") })
+            || CommandLine.arguments.contains("split-editor") {
             let data: Data
             if let stream = request.httpBodyStream {
                 stream.open()
@@ -112,7 +113,9 @@ struct CatalogToolbarFixture: App {
 
     var body: some Scene {
         WindowGroup {
-            if CommandLine.arguments.contains(where: { $0.hasPrefix("editor") }) {
+            if CommandLine.arguments.contains("split-editor") {
+                SplitCatalogFixtureView()
+            } else if CommandLine.arguments.contains(where: { $0.hasPrefix("editor") }) {
                 CatalogEditorHub(bookID: 10, currentEditionID: 20, onSaved: {})
             } else if CommandLine.arguments.contains(where: { $0.hasPrefix("edition") }) {
                 NavigationStack {
@@ -120,6 +123,37 @@ struct CatalogToolbarFixture: App {
                 }
             } else { ToolbarFixtureView() }
         }
+    }
+}
+
+private struct SplitCatalogFixtureView: View {
+    @State private var book = BookProgress(id: "fixture", title: "Catalog fold regression", author: "Example author",
+        bookId: 10, editionId: 20, originalTitle: "Catalog fold regression")
+    @State private var column: NavigationSplitViewColumn = .detail
+    @State private var editor: BookDetailSheetRequest?
+    @State private var editorDismiss: (() -> Void)?
+
+    var body: some View {
+        NavigationSplitView(preferredCompactColumn: $column) {
+            Button(book.title) { column = .detail }
+                .navigationTitle("Catalog fixture")
+        } detail: {
+            NavigationStack {
+                Text("Open the pencil, edit the title, then fold and unfold without saving.")
+                    .padding()
+                    .navigationTitle(book.title)
+                    .catalogEditing(book: $book, presentSheet: { request in
+                        editorDismiss = request.onDismiss
+                        editor = request
+                    }) { _ in }
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .sheet(item: $editor, onDismiss: {
+            let dismissed = editorDismiss
+            editorDismiss = nil
+            dismissed?()
+        }) { request in request.content }
     }
 }
 

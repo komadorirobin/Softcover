@@ -21,11 +21,15 @@ try {
   const image = read('Hardcover Reading Widget/AsyncCachedImage.swift');
   const disk = image.slice(image.indexOf('private actor DiskCache {'), image.indexOf('// MARK: - Request coalescing'));
   const release = read('ReleaseCountdownWidget.swift');
+  const service = read('ReadingProgressWidget/HardcoverService.swift');
+  const quoteModel = service.slice(service.indexOf('    struct ReadingJournalQuote:'), service.indexOf('    // New structure for user_books approach'));
+  if (!quoteModel.includes('struct QuoteBook:')) throw new Error('Production quote model was not found.');
   const dateHelpers = release.slice(release.indexOf('private func daysUntil('), release.indexOf('// MARK: - Small:'));
   if ((disk.match(/contentsOfDirectory/g) || []).length !== 1) throw new Error('Disk cache must reconcile its directory in one place only.');
   if (!image.includes('public enum AsyncCachedImagePixelUnit: Sendable')) throw new Error('Image pixel unit must be Sendable.');
   const source = [
     read('Tests/WidgetCacheSupport.swift'),
+    'extension HardcoverService {\n' + quoteModel + '\n}',
     network.slice(0, network.indexOf('actor HardcoverRequestScheduler {')),
     read('ReadingProgressWidget/BookProgress.swift'),
     library.slice(library.indexOf('enum LibrarySnapshot {')),

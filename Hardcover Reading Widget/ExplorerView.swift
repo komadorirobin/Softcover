@@ -61,7 +61,7 @@ struct ExplorerView: View {
                     HiddenSuggestionsView()
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
-                                Button("Close") { showingHiddenSuggestions = false }
+                                Button("Close", systemImage: "xmark") { showingHiddenSuggestions = false }
                             }
                         }
                 }

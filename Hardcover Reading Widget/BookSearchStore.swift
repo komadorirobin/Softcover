@@ -25,6 +25,12 @@ struct UserSearchResult: Identifiable, Decodable, Hashable {
 }
 
 enum BookSearchAPI {
+    // Shared by the picker, request, and decoder so wire spelling cannot change the result branch.
+    enum Kind: String, CaseIterable {
+        case book, user
+        var title: String { self == .book ? "Books" : "Users" }
+    }
+
     static let query = """
     query SoftcoverSearch($query: String!, $type: String!, $page: Int!) {
       search(query: $query, query_type: $type, page: $page, per_page: 25) { ids results error }
@@ -50,32 +56,37 @@ enum BookSearchAPI {
 
     struct Page { let books: [BookProgress]; let users: [UserSearchResult]; let hasMore: Bool }
 
-    static func search(text: String, type: String, page: Int) async throws -> Page {
-        let data = try await LibraryAPI.request(query, variables: ["query": normalized(text), "type": type, "page": page])
+    static func search(text: String, type: Kind, page: Int) async throws -> Page {
+        let data = try await LibraryAPI.request(query, variables: ["query": normalized(text), "type": type.rawValue, "page": page])
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let value = (root["data"] as? [String: Any])?["search"] as? [String: Any] else { throw HardcoverNetworkError.invalidResponse }
         if let error = value["error"] as? String, !error.isEmpty { throw HardcoverNetworkError.graphQL(error) }
         let ids = (value["ids"] as? [Any])?.compactMap { ($0 as? Int) ?? ($0 as? String).flatMap(Int.init) }
         let rawResults = value["results"] as? [[String: Any]]
         guard ids != nil || rawResults != nil else { throw HardcoverNetworkError.invalidResponse }
-        let hasMore = (ids?.count ?? rawResults?.count ?? 0) == 25
-        if type == "Book" {
-            var books: [HydratedBook] = []
-            if let rawResults {
-                books = try JSONDecoder().decode([SearchBookResult].self, from: JSONSerialization.data(withJSONObject: rawResults)).map(\.hydratedBook)
+        let hasMore = max(ids?.count ?? 0, rawResults?.count ?? 0) >= 25
+        // Some responses include only IDs or an incompatible search index document.
+        // Fall back to the typed books/users endpoint, preserving search rank.
+        func results<T: Decodable>(_ type: T.Type) throws -> [T] {
+            guard let rawResults else { return [] }
+            do { return try JSONDecoder().decode([T].self, from: JSONSerialization.data(withJSONObject: rawResults)) }
+            catch {
+                guard let ids, !ids.isEmpty else { throw error }
+                return []
             }
+        }
+        var seen = Set<Int>()
+        if type == .book {
+            var books = try results(SearchBookResult.self).map(\.hydratedBook)
             if books.isEmpty, let ids, !ids.isEmpty {
                 let data = try await LibraryAPI.request(hydrateQuery, variables: ["ids": ids])
                 guard let loaded = try JSONDecoder().decode(GraphQLBooksHydrateResponse.self, from: data).data?.books else { throw HardcoverNetworkError.invalidResponse }
                 let byID = Dictionary(loaded.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                 books = ids.compactMap { byID[$0] }
             }
-            return Page(books: books.map { $0.progressModel }, users: [], hasMore: hasMore)
+            return Page(books: books.filter { seen.insert($0.id).inserted }.map { $0.progressModel }, users: [], hasMore: hasMore)
         }
-        var users: [UserSearchResult] = []
-        if let rawResults {
-            users = try JSONDecoder().decode([UserSearchResult].self, from: JSONSerialization.data(withJSONObject: rawResults))
-        }
+        var users = try results(UserSearchResult.self)
         if users.isEmpty, let ids, !ids.isEmpty {
             struct Response: Decodable { struct Value: Decodable { let users: [UserSearchResult] }; let data: Value }
             let data = try await LibraryAPI.request(usersQuery, variables: ["ids": ids])
@@ -83,7 +94,7 @@ enum BookSearchAPI {
             let byID = Dictionary(loaded.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             users = ids.compactMap { byID[$0] }
         }
-        return Page(books: [], users: users, hasMore: hasMore)
+        return Page(books: [], users: users.filter { seen.insert($0.id).inserted }, hasMore: hasMore)
     }
 
     static func normalized(_ text: String) -> String {
@@ -113,7 +124,7 @@ extension HydratedBook {
 
 @MainActor
 final class BookSearchStore: ObservableObject {
-    struct Request: Hashable { let text: String; let type: String; let account: String }
+    struct Request: Hashable { let text: String; let type: BookSearchAPI.Kind; let account: String }
     @Published private(set) var books: [BookProgress] = []
     @Published private(set) var users: [UserSearchResult] = []
     @Published private(set) var isLoading = false
@@ -157,10 +168,13 @@ final class BookSearchStore: ObservableObject {
             try Task.checkCancellation()
             guard matches(input, token: token) else { return }
             let bookIDs = Set(books.map(\.id)), userIDs = Set(users.map(\.id))
-            books += result.books.filter { !bookIDs.contains($0.id) }
-            users += result.users.filter { !userIDs.contains($0.id) }
-            hasMore = result.hasMore; page += 1
-            await loadStatuses(result.books, input: input, token: token)
+            let addedBooks = result.books.filter { !bookIDs.contains($0.id) }
+            let addedUsers = result.users.filter { !userIDs.contains($0.id) }
+            books += addedBooks
+            users += addedUsers
+            hasMore = result.hasMore && (!addedBooks.isEmpty || !addedUsers.isEmpty)
+            page += 1
+            await loadStatuses(addedBooks, input: input, token: token)
         } catch is CancellationError { }
         catch { if matches(input, token: token) { self.error = error.localizedDescription } }
     }
@@ -173,6 +187,6 @@ final class BookSearchStore: ObservableObject {
     }
     private func loadStatuses(_ books: [BookProgress], input: Request, token: UUID) async {
         guard let result = try? await BookSearchAPI.statuses(for: books), !Task.isCancelled, matches(input, token: token) else { return }
-        statuses.merge(result, uniquingKeysWith: { _, last in last })
+        statuses.merge(result, uniquingKeysWith: { current, _ in current })
     }
 }

@@ -22,6 +22,7 @@ SDKROOT="$sdk" xcrun swiftc -target arm64-apple-ios18.5-simulator \
   "Hardcover Reading Widget/CatalogModels.swift" \
   "Hardcover Reading Widget/CatalogService.swift" \
   "Hardcover Reading Widget/CatalogEditorView.swift" \
+  "Hardcover Reading Widget/BookDetailSheetPresentation.swift" \
   "Hardcover Reading Widget/CatalogPickers.swift" \
   ReadingProgressWidget/BookProgress.swift Tests/CatalogToolbarFixture.swift \
   -o "$app/CatalogToolbarFixture"

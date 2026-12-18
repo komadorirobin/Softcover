@@ -64,7 +64,7 @@ final class HistoryListStore: ObservableObject {
     func load(refresh: Bool = false) async {
         let currentAccount = HardcoverConfig.accountIdentifier
         if account != currentAccount { reset(); account = currentAccount }
-        guard refresh || !loaded else { return }
+        guard refresh || (!loaded && !isLoading) else { return }
         let request = UUID()
         generation = request
         isLoading = true; isLoadingMore = false; error = nil
@@ -106,10 +106,17 @@ final class HistoryListStore: ObservableObject {
 
     func ensureAllLoaded() async {
         if !loaded { await load() }
-        while !Task.isCancelled && hasMore && error == nil {
+        let request = generation
+        while !Task.isCancelled, request == generation, account == HardcoverConfig.accountIdentifier,
+              hasMore, error == nil {
             if isLoading || isLoadingMore {
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            } else { await loadMore() }
+            } else {
+                guard loaded else { return }
+                let previous = offset
+                await loadMore()
+                guard offset > previous else { return }
+            }
         }
     }
 }

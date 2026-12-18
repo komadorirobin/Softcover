@@ -27,10 +27,14 @@ SDKROOT="$sdk" xcrun swiftc -target arm64-apple-ios26.0-simulator -sdk "$sdk" -p
   WantToReadView.swift \
   "Hardcover Reading Widget/BookDetailStore.swift" \
   "Hardcover Reading Widget/BookDetailQueries.swift" \
+  "Hardcover Reading Widget/BookShareView.swift" \
+  "Hardcover Reading Widget/LibraryHubView.swift" \
   "Hardcover Reading Widget/Quote.swift" \
   "Hardcover Reading Widget/ReadingProgressEditor.swift" \
+  "Hardcover Reading Widget/ReadingSessionView.swift" \
   "Hardcover Reading Widget/FinishRateReviewSheet.swift" \
   "Hardcover Reading Widget/BookDetailView.swift" \
+  "Hardcover Reading Widget/BookDetailSheetPresentation.swift" \
   "Hardcover Reading Widget/SearchResultDetailSheet.swift" \
   "Hardcover Reading Widget/TrendingBookDetailSheet.swift" \
   "Hardcover Reading Widget/ContentView.swift" \

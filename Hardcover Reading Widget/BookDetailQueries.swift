@@ -22,6 +22,32 @@ enum BookDetailQueries {
       mine: likes(where: {likeable_id: {_in: $ids}, likeable_type: {_eq: "UserBook"}, user_id: {_eq: $userID}}) { likeable_id }
     }
     """
+    static let likeReview = """
+    mutation LikeReview($id: Int!) {
+      result: upsert_like(likeable_id: $id, likeable_type: "UserBook") { likes_count }
+    }
+    """
+    static let unlikeReview = """
+    mutation UnlikeReview($id: Int!) {
+      result: delete_like(likeable_id: $id, likeable_type: "UserBook") { likes_count }
+    }
+    """
+
+    static func setLiked(_ liked: Bool, reviewID: Int) async throws -> Int {
+        struct Response: Decodable {
+            struct Payload: Decodable {
+                struct Result: Decodable { let likes_count: Int }
+                let result: Result
+            }
+            let data: Payload
+        }
+        guard reviewID > 0 else { throw HardcoverNetworkError.invalidResponse }
+        let data = try await LibraryAPI.request(liked ? likeReview : unlikeReview, variables: ["id": reviewID], fresh: true)
+        let count = try JSONDecoder().decode(Response.self, from: data).data.result.likes_count
+        guard count >= 0 else { throw HardcoverNetworkError.invalidResponse }
+        return count
+    }
+
     static let quotes = """
     query BookQuotes($bookID: Int!, $userID: Int!) {
       user_books(where: {book_id: {_eq: $bookID}, user_id: {_eq: $userID}}) {

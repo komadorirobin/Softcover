@@ -34,7 +34,7 @@ struct ReadingSessionView: View {
             .navigationTitle("Reading session")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.disabled(working) }
+                ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() }.disabled(working) }
             }
             .alert("Could not save session", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                 Button("OK", role: .cancel) { error = nil }
@@ -42,13 +42,36 @@ struct ReadingSessionView: View {
         }
     }
 
-    private var startContent: some View {
+    @ViewBuilder private var startContent: some View {
+        if #available(iOS 27.1, *) {
+            ArrangementView {
+                ScrollView { startIntroduction }
+            } secondary: {
+                ScrollView { startControls }
+            }
+            .arrangementViewStyle(.split)
+        } else {
+            ScrollView {
+                VStack(spacing: 20) { startIntroduction; startControls }
+            }
+        }
+    }
+
+    private var startIntroduction: some View {
         VStack(spacing: 20) {
             Image(systemName: "timer").font(.system(size: 54)).foregroundStyle(.tint)
             VStack(spacing: 6) {
                 Text(book.title).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
                 if !book.author.isEmpty { Text(book.author).foregroundStyle(.secondary) }
             }
+        }
+        .padding(28)
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var startControls: some View {
+        VStack(spacing: 20) {
             Text("Track focused reading time. The timer continues in the Live Activity when you leave Softcover.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             Button {
@@ -60,56 +83,77 @@ struct ReadingSessionView: View {
             .buttonStyle(.borderedProminent)
         }
         .padding(28)
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
     }
 
-    private func activeContent(_ session: ActiveReadingSession) -> some View {
-        Form {
-            Section {
-                VStack(spacing: 8) {
-                    Text(session.title).font(.headline).multilineTextAlignment(.center)
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(Self.duration(session.elapsed(at: context.date)))
-                            .font(.system(size: 48, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                    }
-                    Text(session.isRunning ? LocalizedStringKey("Reading now") : LocalizedStringKey("Paused"))
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity).padding(.vertical, 12)
-
-                Button {
-                    if session.isRunning { activity.pauseSession() } else { activity.resumeSession() }
-                } label: {
-                    Label(session.isRunning ? "Pause" : "Resume",
-                          systemImage: session.isRunning ? "pause.fill" : "play.fill")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
+    @ViewBuilder private func activeContent(_ session: ActiveReadingSession) -> some View {
+        if #available(iOS 27.1, *) {
+            ArrangementView {
+                ScrollView { sessionSummary(session).padding(28) }
+            } secondary: {
+                Form { sessionControls(session) }
             }
-
-            Section("Progress at end") {
-                Stepper(value: $endingUnits, in: session.startingUnits...(session.totalUnits > 0
-                    ? max(session.startingUnits, session.totalUnits) : session.startingUnits + 100_000)) {
-                    Text(progressSummary(session: session)).monospacedDigit()
-                }
-                if session.totalUnits > session.startingUnits {
-                    Slider(value: Binding(get: { Double(endingUnits) }, set: { endingUnits = Int($0.rounded()) }),
-                           in: Double(session.startingUnits)...Double(max(session.startingUnits, session.totalUnits)), step: 1)
-                }
+            .arrangementViewStyle(.split)
+            .interactiveDismissDisabled(working)
+        } else {
+            Form {
+                Section { sessionSummary(session) }
+                sessionControls(session)
             }
+            .interactiveDismissDisabled(working)
+        }
+    }
 
-            if let error { Section { Text(error).foregroundStyle(.red).textSelection(.enabled) } }
+    private func sessionSummary(_ session: ActiveReadingSession) -> some View {
+        VStack(spacing: 8) {
+            Text(session.title).font(.headline).multilineTextAlignment(.center)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                Text(Self.duration(session.elapsed(at: context.date)))
+                    .font(.system(size: 48, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+            }
+            Text(session.isRunning ? LocalizedStringKey("Reading now") : LocalizedStringKey("Paused"))
+                .font(.subheadline).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity).padding(.vertical, 12)
+    }
 
-            Section {
-                Button {
-                    Task { await finish(session) }
-                } label: {
-                    if working { ProgressView().frame(maxWidth: .infinity) }
-                    else { Label("End session", systemImage: "stop.fill").frame(maxWidth: .infinity, minHeight: 44) }
-                }
-                .buttonStyle(.borderedProminent).disabled(working)
+    @ViewBuilder private func sessionControls(_ session: ActiveReadingSession) -> some View {
+        Section {
+            Button {
+                if session.isRunning { activity.pauseSession() } else { activity.resumeSession() }
+            } label: {
+                Label(session.isRunning ? "Pause" : "Resume",
+                      systemImage: session.isRunning ? "pause.fill" : "play.fill")
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
         }
-        .interactiveDismissDisabled(working)
+
+        Section("Progress at end") {
+            Stepper(value: $endingUnits, in: session.startingUnits...(session.totalUnits > 0
+                ? max(session.startingUnits, session.totalUnits) : session.startingUnits + 100_000)) {
+                Text(progressSummary(session: session)).monospacedDigit()
+            }
+            if session.totalUnits > session.startingUnits {
+                Slider(value: Binding(get: { Double(endingUnits) }, set: { endingUnits = Int($0.rounded()) }),
+                       in: Double(session.startingUnits)...Double(max(session.startingUnits, session.totalUnits)), step: 1)
+            }
+        }
+
+        if let error { Section { Text(error).foregroundStyle(.red).textSelection(.enabled) } }
+
+        Section {
+            Button {
+                Task { await finish(session) }
+            } label: {
+                if working { ProgressView().frame(maxWidth: .infinity) }
+                else { Label("End session", systemImage: "stop.fill").frame(maxWidth: .infinity, minHeight: 44) }
+            }
+            .buttonStyle(.borderedProminent).disabled(working)
+        }
     }
 
     @MainActor private func finish(_ session: ActiveReadingSession) async {

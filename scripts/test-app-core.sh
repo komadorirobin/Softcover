@@ -15,6 +15,7 @@ xcrun swiftc -parse-as-library -D SOFTCOVER_CORE_TESTS \
   "Hardcover Reading Widget/CommunityQueries.swift" \
   "Hardcover Reading Widget/BookDetailQueries.swift" \
   "Hardcover Reading Widget/Quote.swift" \
+  HardcoverService+Reviews.swift \
   Tests/AppCoreTestSupport.swift \
   Tests/AppCoreChecks.swift \
   -o build/app-core-checks

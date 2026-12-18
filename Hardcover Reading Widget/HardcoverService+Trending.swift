@@ -3,7 +3,6 @@ import Foundation
 extension HardcoverService {
     static func fetchTrendingBooks(timeFilter: String) async -> [TrendingBook] {
         guard !HardcoverConfig.apiKey.isEmpty else {
-            print("❌ No API key configured for trending")
             return []
         }
 
@@ -194,7 +193,6 @@ extension HardcoverService {
 
             let (data, response) = try await HardcoverHTTP.shared.data(for: request)
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-                print("❌ Trending GraphQL HTTP \(http.statusCode)")
                 return nil
             }
 
@@ -203,22 +201,16 @@ extension HardcoverService {
             }
 
             if let error = root["error"] as? String, !error.isEmpty {
-                print("❌ Trending GraphQL Error: \(error)")
                 return nil
             }
 
             if let errors = root["errors"] as? [[String: Any]], !errors.isEmpty {
-                for error in errors {
-                    if let message = error["message"] as? String {
-                        print("❌ Trending GraphQL Error: \(message)")
-                    }
-                }
+
                 return nil
             }
 
             return root
         } catch {
-            print("❌ Trending GraphQL request failed: \(error)")
             return nil
         }
     }

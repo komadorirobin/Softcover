@@ -105,6 +105,52 @@ struct WidgetCacheChecks {
         HardcoverConfig.apiKey = "account-a"
         let valid = Data(#"{"data":{"reading_journals":[]}}"#.utf8)
         require(try WidgetReaders.decodeQuotes(valid).isEmpty, "valid empty quotes accepted")
+        let legacyQuote = Data(#"{"data":{"reading_journals":[{"id":1,"entry":"A quote","book_id":2,"created_at":"2026-10-29","book":{"title":"A book","contributions":[]}}]}}"#.utf8)
+        let legacyQuotes = try WidgetReaders.decodeQuotes(legacyQuote)
+        require(legacyQuotes.first?.book.image == nil, "older quote snapshots decode without a cover")
+        let coveredQuote = Data(#"{"data":{"reading_journals":[{"id":1,"entry":"A quote","book_id":2,"created_at":"2026-10-29","book":{"title":"A book","image":{"url":"https://example.com/cover.jpg"},"contributions":[]}}]}}"#.utf8)
+        let coveredQuotes = try WidgetReaders.decodeQuotes(coveredQuote)
+        require(coveredQuotes.first?.book.image?.url == "https://example.com/cover.jpg", "quote query decodes cover URL")
+        let legacyToken = WidgetSnapshotStore.token(kind: WidgetSync.quoteKind)
+        WidgetSnapshotStore.save(legacyQuotes, token: legacyToken)
+        await WidgetBackend.shared.configureQuotes(coveredQuote)
+        let upgradedQuotes = await WidgetReaders.quotes()
+        require(!upgradedQuotes.failed && upgradedQuotes.value.first?.book.image?.url == "https://example.com/cover.jpg", "fresh legacy quote cache must refetch cover metadata after upgrade")
+        require(await WidgetBackend.shared.quotesCount() == 1, "upgrade fetched new metadata once")
+        _ = await WidgetReaders.quotes()
+        require(await WidgetBackend.shared.quotesCount() == 1, "upgraded metadata stays cached")
+        WidgetSnapshotStore.invalidate(kind: WidgetSync.quoteKind)
+        _ = await WidgetReaders.quotes()
+        require(await WidgetBackend.shared.quotesCount() == 2, "refresh invalidation refetches cover metadata")
+        HardcoverConfig.apiKey = "quote-upgrade-offline"
+        WidgetSnapshotStore.save(legacyQuotes, token: WidgetSnapshotStore.token(kind: WidgetSync.quoteKind))
+        await WidgetBackend.shared.configureQuotes(valid, fail: true)
+        let offlineQuotes = await WidgetReaders.quotes()
+        require(offlineQuotes.failed && offlineQuotes.value.first?.entry == "A quote", "upgrade failure retains old quotes as last-good fallback")
+        HardcoverConfig.apiKey = "quote-upgrade-empty"
+        WidgetSnapshotStore.save(legacyQuotes, token: WidgetSnapshotStore.token(kind: WidgetSync.quoteKind))
+        await WidgetBackend.shared.configureQuotes(valid)
+        let noQuotes = await WidgetReaders.quotes()
+        require(!noQuotes.failed && noQuotes.value.isEmpty, "successful empty journal cannot resurrect old quotes")
+        HardcoverConfig.apiKey = "quote-upgrade-switch"
+        WidgetSnapshotStore.save(legacyQuotes, token: WidgetSnapshotStore.token(kind: WidgetSync.quoteKind))
+        await WidgetBackend.shared.configureQuotes(coveredQuote, delay: 80_000_000)
+        let switchingQuotes = Task { await WidgetReaders.quotes() }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        HardcoverConfig.apiKey = "account-a"
+        let switchedQuotes = await switchingQuotes.value
+        require(switchedQuotes.failed && switchedQuotes.value.isEmpty, "upgrade fallback cannot expose the previous account's quotes")
+        let roundTrip = try JSONDecoder().decode([HardcoverService.ReadingJournalQuote].self, from: JSONEncoder().encode(coveredQuotes))
+        require(roundTrip.first?.book.image?.url == "https://example.com/cover.jpg", "quote cover metadata survives snapshot encoding")
+        let missingCover = Data(#"{"data":{"reading_journals":[{"id":1,"entry":"A quote","book_id":2,"created_at":"2026-10-29","book":{"title":"A book","image":null,"contributions":[]}}]}}"#.utf8)
+        require(try WidgetReaders.decodeQuotes(missingCover).first?.book.image == nil, "missing cover keeps the quote available")
+        let editionCover = Data(#"{"data":{"reading_journals":[{"id":1,"entry":"A quote","book_id":2,"created_at":"2026-10-29","edition":{"image":{"url":" https://example.com/edition.jpg "},"cached_image":{"url":"https://example.com/edition.jpg"}},"book":{"title":"A book","image":null,"cached_image":{"url":"https://example.com/book.jpg"},"default_cover_edition":{"image":{"url":"https://example.com/default.jpg"},"cached_image":{}},"contributions":[]}}]}}"#.utf8)
+        let editionQuotes = try WidgetReaders.decodeQuotes(editionCover)
+        require(editionQuotes.first?.coverURLs == ["https://example.com/edition.jpg", "https://example.com/book.jpg", "https://example.com/default.jpg"], "edition cover preferred, duplicates removed, and book/default fallbacks retained")
+        let editionRoundTrip = try JSONDecoder().decode([HardcoverService.ReadingJournalQuote].self, from: JSONEncoder().encode(editionQuotes))
+        require(editionRoundTrip.first?.coverURLs == editionQuotes.first?.coverURLs, "all cover sources survive snapshot encoding")
+        let invalidCover = Data(#"{"data":{"reading_journals":[{"id":1,"entry":"A quote","book_id":2,"created_at":"2026-10-29","book":{"title":"A book","image":{"url":"file:///private/cover.jpg"},"cached_image":{"url":""},"contributions":[]}}]}}"#.utf8)
+        require(try WidgetReaders.decodeQuotes(invalidCover).first?.coverURLs.isEmpty == true, "invalid and non-network cover addresses are ignored")
         do {
             _ = try WidgetReaders.decodeQuotes(Data(#"{"data":{}}"#.utf8))
             fatalError("malformed quote payload accepted")
@@ -117,7 +163,8 @@ struct WidgetCacheChecks {
             let token = WidgetSnapshotStore.token(kind: reading, variant: "bounded-\(index)")
             WidgetSnapshotStore.save([book()], token: token)
         }
-        let snapshots = AppGroup.defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("WidgetSnapshot.v1.") && $0.value is Data }
+        let accountPrefix = "WidgetSnapshot.v1.\(HardcoverRequestScheduler.accountKey(HardcoverConfig.accountIdentifier))."
+        let snapshots = AppGroup.defaults.dictionaryRepresentation().filter { $0.key.hasPrefix(accountPrefix) && $0.value is Data }
         require(snapshots.count <= 12, "manual-selection caches have a global account bound")
         let calendar = Calendar.current
         let reference = calendar.date(from: DateComponents(year: 2026, month: 3, day: 28, hour: 12))!

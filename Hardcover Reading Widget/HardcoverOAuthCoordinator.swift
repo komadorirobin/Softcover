@@ -8,12 +8,14 @@ import UIKit
 final class HardcoverOAuthCoordinator: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
     @Published private(set) var isWorking = false
     private var webSession: ASWebAuthenticationSession?
+    private weak var presentationWindow: UIWindow?
 
-    func signIn() async throws -> MeUser {
+    func signIn(presentationAnchor: UIWindow) async throws -> MeUser {
         guard !isWorking else { throw CancellationError() }
         guard !HardcoverOAuthConfiguration.clientID.isEmpty else { throw HardcoverOAuthError.notConfigured }
         isWorking = true
-        defer { isWorking = false }
+        presentationWindow = presentationAnchor
+        defer { isWorking = false; presentationWindow = nil }
 
         let verifier = try randomURLSafeString(byteCount: 32)
         let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URLEncodedString()
@@ -93,10 +95,8 @@ final class HardcoverOAuthCoordinator: NSObject, ObservableObject, ASWebAuthenti
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first { $0.isKeyWindow } ?? ASPresentationAnchor()
+        // This is the window containing the sign-in button, even after a display transition.
+        presentationWindow ?? ASPresentationAnchor()
     }
 
     private func openAuthorizationPage(_ url: URL) async throws -> URL {
@@ -132,7 +132,6 @@ final class HardcoverOAuthCoordinator: NSObject, ObservableObject, ASWebAuthenti
     private func markAccountChanged() {
         AppGroup.defaults.set(UUID().uuidString, forKey: "HardcoverAuthRevision")
         Task { await HardcoverHTTP.shared.invalidate() }
-        LibrarySnapshot.clear()
         WidgetSync.accountChanged()
         NotificationCenter.default.post(name: .hardcoverAccountDidChange, object: nil)
     }

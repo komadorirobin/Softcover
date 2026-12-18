@@ -29,8 +29,10 @@ enum OwnedEditionsService {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let payload = root["data"] as? [String: Any],
               let me = (payload["me"] as? [[String: Any]])?.first,
-              let list = (me["lists"] as? [[String: Any]])?.first else { return [] }
-        return (list["list_books"] as? [[String: Any]] ?? []).compactMap(decode)
+              let lists = me["lists"] as? [[String: Any]] else { throw HardcoverNetworkError.invalidResponse }
+        guard let list = lists.first else { return [] }
+        guard let rows = list["list_books"] as? [[String: Any]] else { throw HardcoverNetworkError.invalidResponse }
+        return rows.compactMap(decode)
     }
 
     static func mark(editionID: Int, fallbackBook: BookProgress) async throws -> OwnedEditionEntry {
@@ -46,7 +48,8 @@ enum OwnedEditionsService {
     static func remove(listBookID: Int) async throws {
         let data = try await LibraryAPI.request(removeMutation, variables: ["id": listBookID], fresh: true)
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any], root["errors"] == nil,
-              let payload = root["data"] as? [String: Any], payload["delete_list_book"] != nil else {
+              let payload = root["data"] as? [String: Any],
+              let deleted = payload["delete_list_book"] as? [String: Any], deleted["id"] as? Int == listBookID else {
             throw HardcoverNetworkError.invalidResponse
         }
     }
@@ -58,7 +61,7 @@ enum OwnedEditionsService {
         let authors = (raw["cached_contributors"] as? [[String: Any]] ?? []).compactMap { (($0["author"] as? [String: Any])?["name"] as? String) }.joined(separator: ", ")
         let format = ((edition?["reading_format"] as? [String: Any])?["format"] as? String)
         let seconds = edition?["audio_seconds"] as? Int ?? 0
-        let audio = HardcoverReadingFormat.isAudiobook(format) || seconds > 0
+        let audio = HardcoverReadingFormat.isAudiobook(format, audioSeconds: seconds)
         let cover = ((edition?["image"] as? [String: Any])?["url"] as? String) ?? ((raw["image"] as? [String: Any])?["url"] as? String)
         let title = (raw["title"] as? String ?? "Untitled").decodedHTMLEntities
         let book = BookProgress(id: "owned-\(id)", title: title, author: authors,
@@ -78,16 +81,38 @@ final class OwnedEditionsStore: ObservableObject {
     @Published private(set) var loading = false
     @Published private(set) var error: String?
     private var account = ""
+    private var generation = UUID()
+    private var loadedAt: Date?
     private init() {}
 
     func load(refresh: Bool = false) async {
         let current = HardcoverConfig.accountIdentifier
-        if account != current { account = current; entries = []; error = nil }
-        guard refresh || entries.isEmpty else { return }
-        loading = true; defer { loading = false }
-        do { entries = try await OwnedEditionsService.fetch(); error = nil }
-        catch { self.error = error.localizedDescription }
+        if account != current {
+            generation = UUID()
+            account = current
+            entries = []
+            error = nil
+            loadedAt = nil
+            loading = false
+        }
+        guard !current.isEmpty, refresh || (!loading && (loadedAt?.timeIntervalSinceNow ?? -.infinity) < -300) else { return }
+        let request = UUID()
+        generation = request
+        loading = true
+        defer { if request == generation { loading = false } }
+        do {
+            let result = try await OwnedEditionsService.fetch()
+            guard request == generation, current == HardcoverConfig.accountIdentifier, !Task.isCancelled else { return }
+            entries = result
+            loadedAt = Date()
+            error = nil
+        } catch is CancellationError { }
+        catch {
+            guard request == generation, current == HardcoverConfig.accountIdentifier else { return }
+            self.error = error.localizedDescription
+        }
     }
+
     func entry(editionID: Int?) -> OwnedEditionEntry? { guard let editionID else { return nil }; return entries.first { $0.editionID == editionID } }
     func mark(editionID: Int, book: BookProgress) async throws { entries.append(try await OwnedEditionsService.mark(editionID: editionID, fallbackBook: book)) }
     func remove(_ entry: OwnedEditionEntry) async throws { try await OwnedEditionsService.remove(listBookID: entry.id); entries.removeAll { $0.id == entry.id } }

@@ -1,6 +1,558 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Scan one page at a time. Please try again." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Skanna en sida i taget. Försök igen." } } }
+    },
+    "Failed to save. Please try again." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Kunde inte spara. Försök igen." } } }
+    },
+    "Stop" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Stoppa" } } }
+    },
+    "Book club" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Bokklubb" } } }
+    },
+    "Read through" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Läst till" } } }
+    },
+    "Use library progress" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Hämta läsposition från biblioteket" } } }
+    },
+    "This slider only affects the discussion. Messages beyond your progress stay hidden. Your messages include the spoiler limit shown below." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Reglaget gäller bara samtalet. Meddelanden längre fram i boken döljs. Dina inlägg märks med spoilergränsen på skicka-knappen." } } }
+    },
+    "Another book club is active. Open it from the banner to leave first." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "En annan bokklubb pågår. Öppna den via raden högst upp och lämna den först." } } }
+    },
+    "Start SharePlay" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Starta SharePlay" } } }
+    },
+    "Invite friends to a live book discussion. Everyone needs Softcover. The book title is shared. Messages disappear when you leave." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Bjud in vänner till ett samtal om boken. Alla behöver Softcover. Bokens titel delas. Dina lokala meddelanden försvinner när du lämnar samtalet." } } }
+    },
+    "Could not load progress. Set the slider yourself." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Kunde inte hämta läspositionen. Ställ in reglaget själv." } } }
+    },
+    "Message" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Meddelande" } } }
+    },
+    "Send · %lld%%" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Skicka · %lld %%" } } }
+    },
+    "Shorten your message to send it." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Korta ned meddelandet för att kunna skicka det." } } }
+    },
+    "Leave book club" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Lämna bokklubben" } } }
+    },
+    "Participants · %lld" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Deltagare · %lld" } } }
+    },
+    "Discussion" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Samtal" } } }
+    },
+    "You" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Du" } } }
+    },
+    "Reader %@" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Läsare %@" } } }
+    },
+    "Hidden to avoid spoilers" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Dolt för att undvika spoilers" } } }
+    },
+    "SharePlay could not start. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Det gick inte att starta SharePlay. Försök igen." } } }
+    },
+    "Message could not be sent." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Meddelandet kunde inte skickas." } } }
+    },
+    "Add to" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Lägg till i" } } }
+    },
+    "Scan barcodes" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Skanna streckkoder" } } }
+    },
+    "ISBNs, one per line" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "ISBN, ett per rad" } } }
+    },
+    "Add" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Lägg till" } } }
+    },
+    "Scan the books one after another or paste ISBNs. Review the matches before saving." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Skanna böckerna i följd eller klistra in ISBN. Granska träffarna innan du sparar." } } }
+    },
+    "Checking books…" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Kontrollerar böcker…" } } }
+    },
+    "ISBNs · %lld" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "ISBN · %lld" } } }
+    },
+    "Scan multiple books" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Skanna flera böcker" } } }
+    },
+    "Added %lld" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Tillagda böcker · %lld" } } }
+    },
+    "Add selected (%lld)" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Lägg till valda (%lld)" } } }
+    },
+    "Review matches" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Granska träffar" } } }
+    },
+    "Add selected books?" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Lägg till valda böcker?" } } }
+    },
+    "Add to Owned" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Lägg till i Äger" } } }
+    },
+    "Choose edition" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Välj utgåva" } } }
+    },
+    "Added" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Tillagd" } } }
+    },
+    "Already in your library or selection" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Finns redan i biblioteket eller urvalet" } } }
+    },
+    "Could not save. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Kunde inte spara. Försök igen." } } }
+    },
+    "Include book" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ta med boken" } } }
+    },
+    "No matching edition" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Hittade ingen matchande utgåva" } } }
+    },
+    "Invalid or repeated ISBNs were skipped." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ogiltiga ISBN och dubbletter hoppades över." } } }
+    },
+    "Invalid ISBN" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ogiltigt ISBN" } } }
+    },
+    "Already scanned" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Redan skannad" } } }
+    },
+    "Softcover Wrapped" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Softcover Wrapped" } } }
+    },
+    "Your year in books and reading insights" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ditt år i böcker och dina läsvanor" } } }
+    },
+    "Year" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "År" } } }
+    },
+    "No reading recorded" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ingen läsning registrerad" } } }
+    },
+    "Choose another year or add a finish date to a book." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Välj ett annat år eller ange ett slutdatum för en bok." } } }
+    },
+    "Building your year…" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Sammanställer ditt läsår…" } } }
+    },
+    "Connect with Hardcover" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Anslut till Hardcover" } } }
+    },
+    "Could not export the card" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Det gick inte att exportera kortet" } } }
+    },
+    "Favorite book" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Favoritbok" } } }
+    },
+    "Automatic" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Automatiskt" } } }
+    },
+    "Choose a quote" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Välj ett citat" } } }
+    },
+    "Change quote" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Byt citat" } } }
+    },
+    "Remove quote" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ta bort citatet" } } }
+    },
+    "Image" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Bild" } } }
+    },
+    "PDF" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "PDF" } } }
+    },
+    "Only the card above is shared. Check the title and any selected quote first." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Bara kortet ovan delas. Kontrollera titeln och eventuellt citat först." } } }
+    },
+    "My favorite" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Min favorit" } } }
+    },
+    "Last finish" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Senast utläst" } } }
+    },
+    "Highest rated" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Högst betyg" } } }
+    },
+    "Books finished" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Utlästa böcker" } } }
+    },
+    "Focus time" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Lästid" } } }
+    },
+    "Unique books" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Unika böcker" } } }
+    },
+    "Best streak (days)" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Flest dagar i rad" } } }
+    },
+    "Reading months" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Läsmånader" } } }
+    },
+    "Average rating" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Snittbetyg" } } }
+    },
+    "Most read author" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Mest lästa författare" } } }
+    },
+    "Night" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Natt" } } }
+    },
+    "Morning" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Morgon" } } }
+    },
+    "Afternoon" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Eftermiddag" } } }
+    },
+    "Evening" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Kväll" } } }
+    },
+    "Reading insights" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Dina läsvanor" } } }
+    },
+    "Best month" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Flest utlästa" } } }
+    },
+    "%lld finishes" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Utlästa · %lld" } } }
+    },
+    "Books by month" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Böcker per månad" } } }
+    },
+    "Repeat reads this year" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Omläsningar under året" } } }
+    },
+    "On this device" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "På den här enheten" } } }
+    },
+    "Active days" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Aktiva dagar" } } }
+    },
+    "Most sessions" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Flest läspass" } } }
+    },
+    "%lld sessions" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Läspass · %lld" } } }
+    },
+    "Usual start" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Vanligaste starttid" } } }
+    },
+    "Average per session day" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Snitt per dag med läspass" } } }
+    },
+    "Longest session" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Längsta läspass" } } }
+    },
+    "Record a timed session to discover when you read most." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ta tid på ett läspass för att se när du oftast läser." } } }
+    },
+    "Finishes come from Hardcover. Streaks and time use activity saved on this device. Sessions count on the day they end." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Utlästa böcker hämtas från Hardcover. Tid och dagar i rad bygger på aktivitet sparad på den här enheten. Läspass räknas den dag de avslutas." } } }
+    },
+    "No quotes saved this year" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Inga citat sparade det här året" } } }
+    },
+    "Scan a page" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Skanna en sida" } } }
+    },
+    "Camera unavailable. Choose a photo or allow camera access in Settings." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Kameran är inte tillgänglig. Välj ett foto eller tillåt kameran i Inställningar." } } }
+    },
+    "Choose a page photo" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Välj en bild av sidan" } } }
+    },
+    "Recognizing text…" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Läser av text…" } } }
+    },
+    "Text is recognized on your device. Only the quote you save goes to Hardcover." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Texten läses av på enheten. Bara citatet du sparar skickas till Hardcover." } } }
+    },
+    "Could not scan this page. Try again." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Kunde inte skanna sidan. Försök igen." } } }
+    },
+    "Could not open this photo." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Kunde inte öppna bilden." } } }
+    },
+    "No text found. Try a clearer photo." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Hittade ingen text. Försök med en tydligare bild." } } }
+    },
+    "Clear selection" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Avmarkera alla" } } }
+    },
+    "Select all" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Markera alla" } } }
+    },
+    "Detected page %lld. You can edit it before saving." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Hittade sidnummer %lld. Du kan ändra det innan du sparar." } } }
+    },
+    "Select lines" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Markera rader" } } }
+    },
+    "Insert" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Infoga" } } }
+    },
+    "Page numbers can only be set for new quotes." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Sidnummer kan bara anges för nya citat." } } }
+    },
+    "Check the page number." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Kontrollera sidnumret." } } }
+    },
+    "%lld days" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "%lld dagar" } } }
+    },
+    "%lld min per day" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "%lld min per dag" } } }
+    },
+    "%lld pages per hour" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "%lld sidor per timme" } } }
+    },
+    "Use my pace of %lld pages per hour" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Använd min takt på %lld sidor per timme" } } }
+    },
+    "Your time budget" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Din lästid" } } }
+    },
+    "Your pace is the median of recent reading sessions of at least three minutes. Audio uses normal playback speed." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Din takt är medianen för dina senaste läspass på minst tre minuter. För ljudböcker räknar vi med normal hastighet." } } }
+    },
+    "Start with an estimate of 40 pages per hour or adjust it. Audio uses normal playback speed." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Justera vid behov uppskattningen på 40 sidor i timmen. För ljudböcker räknar vi med normal hastighet." } } }
+    },
+    "No match yet" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ingen bok passar ännu" } } }
+    },
+    "Allow more time or add books with a known length to Want to Read." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Öka lästiden eller lägg till böcker med känd längd i Vill läsa." } } }
+    },
+    "About %@ left" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Cirka %@ kvar" } } }
+    },
+    "%lld days at this pace" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "%lld dagar i den här takten" } } }
+    },
+    "Checking your shelf…" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Går igenom din bokhylla…" } } }
+    },
+    "From Want to Read" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Från Vill läsa" } } }
+    },
+    "Up to three published books that fit, ordered by Hardcover rating. Books without a length are skipped." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Upp till tre utgivna böcker som du hinner läsa, sorterade efter betyg på Hardcover. Böcker utan angiven längd hoppas över." } } }
+    },
+    "What should I read next?" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Vad ska jag läsa härnäst?" } } }
+    },
+    "Syncing 1 change…" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Synkar 1 ändring…" } } }
+    },
+    "Syncing %lld changes…" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Synkar %lld ändringar…" } } }
+    },
+    "1 change needs attention" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "1 ändring kräver åtgärd" } } }
+    },
+    "%lld changes need attention" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "%lld ändringar kräver åtgärd" } } }
+    },
+    "Sync" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Synka" } } }
+    },
+    "Users" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Användare" } } }
+    },
+    "Owned" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Äger" } } }
+    },
+    "Paused" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Pausad" } } }
+    },
+    "No books" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Inga böcker" } } }
+    },
+    "Shelves" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Bokhyllor" } } }
+    },
+    "This shelf is empty." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Bokhyllan är tom." } } }
+    },
+    "Undo" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Ångra" } } }
+    },
+    "The book could not be removed." : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Det gick inte att ta bort boken." } } }
+    },
+    "Removed %@" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Tog bort %@" } } }
+    },
+    "Offline — changes will sync later" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Offline – ändringarna synkas senare" } } }
+    },
+    "Show more" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Visa fler" } } }
+    },
+    "Camera not available" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Kameran är inte tillgänglig" } } }
+    },
+    "More book actions" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Fler bokåtgärder" } } }
+    },
+    "Point camera at a book's barcode" : {
+      "extractionState" : "manual",
+      "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "Rikta kameran mot bokens streckkod" } } }
+    },
     "4 alternate app icons, 8 quote themes, and 4 accent palettes" : {
       "extractionState" : "manual",
       "localizations" : { "sv" : { "stringUnit" : { "state" : "translated", "value" : "4 alternativa appikoner, 8 citatteman och 4 accentpaletter" } } }
@@ -1875,6 +2427,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Format: %@"
+          }
+        }
+      }
+    },
+    "Untitled book" : {
+      "extractionState": "manual",
+      "localizations": {
+        "sv": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bok utan titel"
           }
         }
       }
@@ -4124,7 +4687,7 @@
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Har slutat läsa"
+            "value" : "Läst klart"
           }
         }
       }
@@ -7058,7 +7621,7 @@
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ogilla recensioner"
+            "value" : "Ta bort gilla-markering"
           }
         }
       }

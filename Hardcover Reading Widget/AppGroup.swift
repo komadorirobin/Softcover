@@ -7,20 +7,8 @@ enum AppGroup {
     static let identifier = "group.komadori.Hardcover-Reading-Widget"
     
     // Delade UserDefaults. Om entitlements inte är rätt konfigurerade faller detta tillbaka till .standard.
-    static var defaults: UserDefaults {
-        UserDefaults(suiteName: identifier) ?? .standard
-    }
+    static let defaults = UserDefaults(suiteName: identifier) ?? .standard
     
-    // Diagnostik: true om vi fick en giltig suite (inte standard).
-    static var isUsingSuite: Bool {
-        return UserDefaults(suiteName: identifier) != nil
-    }
-    
-    // Diagnostik: skriv ut status för enklare felsökning.
-    static func logSuiteStatus(context: String) {
-        let ok = isUsingSuite
-        print("🧪 AppGroup[\(context)]: identifier=\(identifier), usingSuite=\(ok)")
-    }
 }
 
 /// A verified StoreKit entitlement mirrored into the App Group so widgets can

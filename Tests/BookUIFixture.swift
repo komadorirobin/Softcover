@@ -29,6 +29,13 @@ struct ActiveReadingSession {
     let isAudiobook: Bool
     let totalUnits: Int
     let startingUnits: Int
+    var accumulatedSeconds: TimeInterval = 0
+    var resumedAt: Date? = Date()
+
+    var isRunning: Bool { resumedAt != nil }
+    func elapsed(at date: Date) -> TimeInterval {
+        accumulatedSeconds + (resumedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0)
+    }
 }
 @MainActor final class ReadingActivityStore: ObservableObject {
     static let shared = ReadingActivityStore()
@@ -36,20 +43,101 @@ struct ActiveReadingSession {
     let metrics = ReadingActivityMetrics()
     func reload() { }
     func deadline(for bookID: Int?) -> ReadingDeadline? { nil }
-    func recordProgress(book: BookProgress, from oldUnits: Int, to newUnits: Int) { }
-    func recordFinished(book: BookProgress, from oldUnits: Int) { }
+    func recordProgress(book: BookProgress, from oldUnits: Int, to newUnits: Int, at: Date = Date()) { }
+    func recordFinished(book: BookProgress, from oldUnits: Int, at: Date = Date()) { }
+    func startSession(for book: BookProgress) -> Bool {
+        guard activeSession == nil, let bookID = book.bookId else { return false }
+        activeSession = ActiveReadingSession(bookID: bookID, userBookID: book.userBookId,
+            editionID: book.editionId, title: book.title, author: book.author,
+            isAudiobook: book.isAudiobook, totalUnits: book.totalUnits, startingUnits: book.currentUnits)
+        return true
+    }
+    func pauseSession() {
+        guard var session = activeSession, session.isRunning else { return }
+        session.accumulatedSeconds = session.elapsed(at: Date())
+        session.resumedAt = nil
+        activeSession = session
+    }
+    func resumeSession() {
+        guard var session = activeSession, !session.isRunning else { return }
+        session.resumedAt = Date()
+        activeSession = session
+    }
+    func stopSession(endingUnits: Int) { activeSession = nil }
 }
+
+// Fixture-only transport seams. The UI under test is compiled from production sources;
+// saves stay in memory and never exercise the production offline queue or server writer.
+struct ReadingProgressWriteRequest {
+    let bookID: Int
+    let userBookID: Int?
+    let editionID: Int?
+    let expectedUnits: Int?
+    let totalUnits: Int
+    let isAudiobook: Bool
+    let units: Int
+    let actionAt: Date?
+}
+enum ReadingProgressWriter {
+    enum Failure: LocalizedError {
+        case missingBook, editionChanged(BookProgress), progressChanged(BookProgress), saveFailed
+        var errorDescription: String? { "The fixture change could not be saved." }
+    }
+}
+enum OfflineWriteOperation {
+    case status(userBookID: Int, statusID: Int, userDate: String?)
+    case delete(userBookID: Int)
+    case add(bookID: Int, editionID: Int?, statusID: Int)
+    case complete(bookID: Int, userBookID: Int?, editionID: Int?, targetUnits: Int,
+                  audiobook: Bool, totalPages: Int?, currentPage: Int?, actionAt: Date?,
+                  ratingChanged: Bool, rating: Double?, review: String?, spoilers: Bool)
+    case rating(userBookID: Int, value: Double?)
+    case review(userBookID: Int, text: String, spoilers: Bool)
+    case own(editionID: Int, book: BookProgress)
+    case unown(listBookID: Int)
+}
+@MainActor final class OfflineWriteQueue: ObservableObject {
+    static let shared = OfflineWriteQueue()
+    var isOffline: Bool { CommandLine.arguments.contains("offline") }
+    func accountChanged() async { }
+    func drain() async { }
+    func perform(_ operation: OfflineWriteOperation) async -> Bool {
+        !CommandLine.arguments.contains("save-error")
+    }
+    func performProgress(_ request: ReadingProgressWriteRequest, fallback: BookProgress) async throws -> BookProgress {
+        guard !CommandLine.arguments.contains("save-error") else { throw ReadingProgressWriter.Failure.saveFailed }
+        let updated = fallback.withProgress(request.units)
+        if let index = FixtureData.books.firstIndex(where: { $0.bookId == request.bookID }) {
+            FixtureData.books[index] = updated
+        }
+        return updated
+    }
+}
+struct OfflineQueueBanner: View {
+    var body: some View {
+        if CommandLine.arguments.contains("offline") { Text("Offline fixture").font(.caption) }
+    }
+}
+struct OwnedEditionEntry: Identifiable {
+    let id: Int
+    let editionID: Int
+}
+@MainActor final class OwnedEditionsStore: ObservableObject {
+    static let shared = OwnedEditionsStore()
+    @Published private var entries: [OwnedEditionEntry] = []
+    func load(refresh: Bool = false) async { }
+    func entry(editionID: Int?) -> OwnedEditionEntry? { entries.first { $0.editionID == editionID } }
+    func optimisticMark(editionID: Int, book: BookProgress) { entries.append(.init(id: editionID, editionID: editionID)) }
+    func optimisticRemove(_ entry: OwnedEditionEntry) { entries.removeAll { $0.id == entry.id } }
+}
+struct OwnedShelfPage: View { var body: some View { Text("Owned editions fixture") } }
+struct BookTagsView: View { let bookID: Int; var body: some View { Text("Book tags fixture") } }
 enum ReadingPacePresentation {
     static func summary(book: BookProgress, deadline: ReadingDeadline?) -> String? { nil }
 }
 struct ReadingDeadlineView: View {
     let book: BookProgress
     var body: some View { Text("Reading deadline") }
-}
-struct ReadingSessionView: View {
-    let book: BookProgress
-    var onProgressSaved: ((BookProgress) -> Void)? = nil
-    var body: some View { Text("Reading session") }
 }
 enum HardcoverNetworkError: LocalizedError {
     case invalidResponse, accountChanged
@@ -86,6 +174,12 @@ enum WidgetSync {
     static func libraryChanged(statuses: [Int]) { }
 }
 @MainActor enum FixtureData {
+    static var selectedBook: BookProgress { books[CommandLine.arguments.contains("long-title") ? 2 : 0] }
+    static var shareMetadata: BookDetailMetadata {
+        BookDetailMetadata(title: selectedBook.title, author: selectedBook.author, coverURL: nil,
+            releaseDate: nil, description: "An unlikely friendship grows through quiet moments, shared meals, and the courage to be honest with one another.",
+            rating: 4.3, genres: ["Manga", "Romance"], moods: ["Hopeful"])
+    }
     static var books: [BookProgress] = [
         BookProgress(id: "101", title: "The Fragrant Flower Blooms With Dignity, Vol. 5", author: "Saka Mikami",
             coverImageData: cover("FRAGRANT\nFLOWER", color: .systemPink), progress: 0.37, totalPages: 216, currentPage: 80,
@@ -190,7 +284,8 @@ struct Edition: Identifiable { let id: Int; let title: String? }
     static func finishBook(userBookId: Int, editionId: Int?, totalPages: Int?, currentPage: Int?, rating: Double?) async -> Bool { true }
 }
 extension View {
-    func catalogEditing(book: Binding<BookProgress>, onUpdated: @escaping (BookProgress) -> Void) -> some View {
+    func catalogEditing(book: Binding<BookProgress>, presentSheet: ((BookDetailSheetRequest) -> Void)? = nil,
+                        onUpdated: @escaping (BookProgress) -> Void) -> some View {
         toolbar { ToolbarItem(placement: .primaryAction) { Button {} label: { Image(systemName: "pencil").frame(width: 44, height: 44) }.accessibilityLabel("Edit on Hardcover") } }
     }
 }
@@ -234,6 +329,10 @@ struct ApiKeySettingsView: View { let onSaved: (String) -> Void; var body: some 
         precondition(audio.units == 300)
         audio.units = 601
         precondition(!audio.isValid)
+        if CommandLine.arguments.contains("active-session") {
+            let book = CommandLine.arguments.contains("audio") ? FixtureData.books[1] : FixtureData.selectedBook
+            _ = ReadingActivityStore.shared.startSession(for: book)
+        }
     }
     var body: some Scene {
         WindowGroup {
@@ -272,15 +371,21 @@ struct ApiKeySettingsView: View { let onSaved: (String) -> Void; var body: some 
 }
 private struct FixtureRoot: View {
     var body: some View {
-        if CommandLine.arguments.contains("want-to-read") {
+        if CommandLine.arguments.contains("share") {
+            BookShareView(book: FixtureData.selectedBook, metadata: FixtureData.shareMetadata)
+        } else if CommandLine.arguments.contains("session") || CommandLine.arguments.contains("active-session") {
+            ReadingSessionView(book: CommandLine.arguments.contains("audio") ? FixtureData.books[1] : FixtureData.selectedBook)
+        } else if CommandLine.arguments.contains("library") {
+            LibraryHubView()
+        } else if CommandLine.arguments.contains("want-to-read") {
             WantToReadView { _ in }
         } else if CommandLine.arguments.contains("progress") {
             ReadingProgressEditor(book: FixtureData.books[CommandLine.arguments.contains("audio") ? 1 : 0]) { _ in }
         } else if CommandLine.arguments.contains("finish") {
-            FinishRateReviewSheet(book: FixtureData.books[0], markFinished: true) { _ in }
+            FinishRateReviewSheet(book: FixtureData.selectedBook, markFinished: true) { _ in }
         } else if CommandLine.arguments.contains("detail") || CommandLine.arguments.contains("social") {
             NavigationStack {
-                BookDetailView(book: FixtureData.books[0], isOwnBook: !CommandLine.arguments.contains("social"))
+                BookDetailView(book: FixtureData.selectedBook, isOwnBook: !CommandLine.arguments.contains("social"))
             }
         } else { ContentView() }
     }

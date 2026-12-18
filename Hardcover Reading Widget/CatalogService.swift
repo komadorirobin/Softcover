@@ -333,7 +333,8 @@ struct CatalogService {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
         #if !SOFTCOVER_CATALOG_TESTS
-        request = try await HardcoverOAuthSession.shared.authorize(request)
+        let expectedAccount = accountIdentifier ?? authorization
+        request = try await HardcoverOAuthSession.shared.authorize(request, account: expectedAccount)
         #endif
         // Only reads may be retried. A mutation is never replayed automatically.
         for attempt in 0...1 {
@@ -347,7 +348,8 @@ struct CatalogService {
             #if !SOFTCOVER_CATALOG_TESTS
             if http.statusCode == 401,
                let replacement = try await HardcoverOAuthSession.shared.replacementAuthorization(
-                afterUnauthorized: request.value(forHTTPHeaderField: "Authorization") ?? "") {
+                afterUnauthorized: request.value(forHTTPHeaderField: "Authorization") ?? "", account: expectedAccount) {
+                try checkAccount()
                 request.setValue(replacement, forHTTPHeaderField: "Authorization")
                 (data, response) = try await session.data(for: request)
                 guard let retryHTTP = response as? HTTPURLResponse else { throw CatalogError.invalidResponse }

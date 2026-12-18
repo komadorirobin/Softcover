@@ -127,7 +127,6 @@ extension HardcoverService {
     /// Uses the `activities` table filtering by followed user IDs.
     static func fetchFeed(offset: Int = 0, limit: Int = 20) async -> [FeedActivity] {
         guard !HardcoverConfig.apiKey.isEmpty else {
-            print("❌ [Feed] No API key available")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.signIn)
             return []
         }
@@ -137,7 +136,6 @@ extension HardcoverService {
         let followingIds = following.map { $0.id }
         
         guard !followingIds.isEmpty else {
-            print("⚠️ [Feed] Not following anyone — feed is empty")
             return []
         }
         
@@ -156,7 +154,6 @@ extension HardcoverService {
     /// Fetch all recent public activities (not filtered by following).
     static func fetchAllActivity(offset: Int = 0, limit: Int = 20) async -> [FeedActivity] {
         guard !HardcoverConfig.apiKey.isEmpty else {
-            print("❌ [Feed] No API key available")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.signIn)
             return []
         }
@@ -180,7 +177,6 @@ extension HardcoverService {
             : "https://hardcover.app\(path)"
         
         guard let url = URL(string: urlString) else {
-            print("❌ [Feed] Invalid URL: \(urlString)")
             return []
         }
         
@@ -189,28 +185,14 @@ extension HardcoverService {
         req.setValue(HardcoverConfig.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
         
         do {
-            let (data, response) = try await HardcoverHTTP.shared.data(for: req)
-            
-            if let httpResponse = response as? HTTPURLResponse {
-                print("📡 [Feed] HTML response status: \(httpResponse.statusCode)")
-            }
-            
+            let (data, _) = try await HardcoverHTTP.shared.data(for: req)
+
             guard let html = String(data: data, encoding: .utf8) else {
-                print("❌ [Feed] Could not decode HTML")
                 return []
             }
-            
-            // Debug: log a snippet to understand the page structure
-            if html.contains("data-page") {
-                print("✅ [Feed] Found data-page attribute in HTML")
-            } else {
-                print("⚠️ [Feed] No data-page attribute found. HTML length: \(html.count)")
-                print("📦 [Feed] HTML snippet: \(String(html.prefix(500)))")
-            }
-            
+
             return parseFeedHTML(html)
         } catch {
-            print("❌ [Feed] Failed to fetch feed HTML: \(error)")
             return []
         }
     }
@@ -231,16 +213,13 @@ extension HardcoverService {
             activitiesArray = dataObj
         } else {
             // Try to find any array in props that looks like feed items
-            print("⚠️ [Feed] Available props keys: \(props.keys.sorted())")
             activitiesArray = nil
         }
         
         guard let items = activitiesArray else {
-            print("⚠️ [Feed] Could not find activities in Inertia props")
             return []
         }
         
-        print("✅ [Feed] Parsed \(items.count) activities from Inertia props")
         return items.enumerated().compactMap { index, item in
             parseFeedItem(item, fallbackId: index)
         }
@@ -249,14 +228,12 @@ extension HardcoverService {
     /// Parse feed data from HTML data-page attribute
     private static func parseFeedHTML(_ html: String) -> [FeedActivity] {
         guard let dataPageRange = html.range(of: "data-page=\"") else {
-            print("❌ [Feed] Could not find data-page attribute")
             return []
         }
         
         let startIndex = dataPageRange.upperBound
         guard let endIndex = html[startIndex...].range(of: "\">")?.lowerBound
                 ?? html[startIndex...].range(of: "\"")?.lowerBound else {
-            print("❌ [Feed] Could not find end of data-page")
             return []
         }
         
@@ -270,7 +247,6 @@ extension HardcoverService {
         guard let jsonData = jsonString.data(using: .utf8),
               let pageData = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
               let props = pageData["props"] as? [String: Any] else {
-            print("❌ [Feed] Failed to parse data-page JSON")
             return []
         }
         
@@ -390,7 +366,6 @@ extension HardcoverService {
     
     private static func fetchActivitiesViaGraphQL(forUserIds userIds: [Int]?, offset: Int, limit: Int) async -> [FeedActivity] {
         guard let url = URL(string: "https://api.hardcover.app/v1/graphql") else {
-            print("❌ [Feed] Invalid API URL")
             return []
         }
         
@@ -399,25 +374,9 @@ extension HardcoverService {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(HardcoverConfig.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
         
-        // Build where clause — don't filter by event type,
-        // let all activity types through and filter client-side if needed
-        let whereClause: String
-        if let userIds = userIds {
-            let idsString = userIds.map { String($0) }.joined(separator: ", ")
-            whereClause = "where: {user_id: {_in: [\(idsString)]}}"
-        } else {
-            whereClause = ""
-        }
-        
-        let whereFragment = whereClause.isEmpty ? "" : "\(whereClause),"
         let query = """
-        {
-            activities(
-                \(whereFragment)
-                order_by: {created_at: desc},
-                limit: \(limit),
-                offset: \(offset)
-            ) {
+        query ActivityFeed($where: activities_bool_exp!, $limit: Int!, $offset: Int!) {
+            activities(where: $where, order_by: {created_at: desc}, limit: $limit, offset: $offset) {
                 id
                 event
                 created_at
@@ -427,28 +386,19 @@ extension HardcoverService {
         }
         """
         
-        let body: [String: Any] = ["query": query]
+        let filter: [String: Any] = userIds.map { ["user_id": ["_in": $0.sorted()]] } ?? [:]
+        let variables: [String: Any] = ["where": filter, "limit": limit, "offset": offset]
+        let body: [String: Any] = ["query": query, "variables": variables]
         
         guard let httpBody = try? JSONSerialization.data(withJSONObject: body) else {
-            print("❌ [Feed] Failed to serialize request body")
             return []
         }
         req.httpBody = httpBody
         
         do {
-            let (data, response) = try await HardcoverHTTP.shared.data(for: req)
-            
-            if let httpResponse = response as? HTTPURLResponse {
-                print("📡 [Feed] API response status: \(httpResponse.statusCode)")
-            }
-            
-            // Debug: log raw response
-            if let rawStr = String(data: data, encoding: .utf8) {
-                print("📦 [Feed] Raw GraphQL response: \(rawStr.prefix(1000))")
-            }
-            
+            let (data, _) = try await HardcoverHTTP.shared.data(for: req)
+
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                print("❌ [Feed] Failed to parse JSON")
                 HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
                 return []
             }
@@ -456,7 +406,6 @@ extension HardcoverService {
             // Check for errors
             if let errors = json["errors"] as? [[String: Any]], !errors.isEmpty {
                 let messages = errors.compactMap { $0["message"] as? String }
-                print("❌ [Feed] GraphQL errors: \(messages.joined(separator: ", "))")
                 HardcoverReadScope.failure?.record(HardcoverNetworkError.graphQL(messages.joined(separator: ", ")))
                 return []
             }
@@ -464,23 +413,10 @@ extension HardcoverService {
             guard let dataObj = json["data"] as? [String: Any],
                   let activities = dataObj["activities"] as? [[String: Any]] else {
                 HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
-                print("⚠️ [Feed] No activities in response")
-                if let jsonStr = String(data: data, encoding: .utf8) {
-                    print("📦 [Feed] Raw response: \(jsonStr.prefix(500))")
-                }
+
                 return []
             }
-            
-            print("✅ [Feed] Fetched \(activities.count) activities")
-            
-            // Debug: log unique event types
-            let eventTypes = Set(activities.compactMap { $0["event"] as? String })
-            print("📋 [Feed] Event types found: \(eventTypes.sorted())")
-            // Debug: log first activity data
-            if let first = activities.first {
-                print("📋 [Feed] First activity: \(first)")
-            }
-            
+
             // Collect unique user IDs to batch-fetch user info
             let userIds = Set(activities.compactMap { $0["user_id"] as? Int })
             let userMap = await fetchUserInfoBatch(userIds: Array(userIds))
@@ -524,7 +460,6 @@ extension HardcoverService {
             return parsed
             
         } catch {
-            print("❌ [Feed] Network error: \(error)")
             return []
         }
     }
@@ -687,9 +622,7 @@ extension HardcoverService {
                 }
             }
         }
-        
-        print("📌 [Feed] Parsed activity #\(id): event=\(event) statusId=\(String(describing: statusId)) bookTitle=\(String(describing: bookTitle)) bookId=\(String(describing: bookId))")
-        
+
         return FeedActivity(
             id: id,
             event: event,
@@ -752,7 +685,6 @@ extension HardcoverService {
                 return id
             }
         } catch {
-            print("❌ [Feed] Failed to fetch current user ID: \(error)")
         }
         return nil
     }
@@ -776,10 +708,9 @@ extension HardcoverService {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(HardcoverConfig.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
         
-        let idsString = bookIds.map { String($0) }.joined(separator: ", ")
         let query = """
-        {
-            books(where: {id: {_in: [\(idsString)]}}) {
+        query FeedBooks($ids: [Int!]!) {
+            books(where: {id: {_in: $ids}}) {
                 id
                 title
                 cached_contributors
@@ -790,7 +721,7 @@ extension HardcoverService {
         }
         """
         
-        let body: [String: Any] = ["query": query]
+        let body: [String: Any] = ["query": query, "variables": ["ids": bookIds.sorted()]]
         guard let httpBody = try? JSONSerialization.data(withJSONObject: body) else { return [:] }
         req.httpBody = httpBody
         
@@ -799,7 +730,6 @@ extension HardcoverService {
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let dataObj = json["data"] as? [String: Any],
                   let books = dataObj["books"] as? [[String: Any]] else {
-                print("⚠️ [Feed] No books in batch response")
                 return [:]
             }
             
@@ -811,10 +741,8 @@ extension HardcoverService {
                 let authorName = extractAuthorName(from: book)
                 map[id] = FeedBookInfo(id: id, title: title, imageURL: imageURL, authorName: authorName)
             }
-            print("✅ [Feed] Batch fetched \(map.count) books for feed")
             return map
         } catch {
-            print("❌ [Feed] Failed to batch fetch book info: \(error)")
             return [:]
         }
     }
@@ -838,10 +766,9 @@ extension HardcoverService {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(HardcoverConfig.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
         
-        let idsString = userIds.map { String($0) }.joined(separator: ", ")
         let query = """
-        {
-            users(where: {id: {_in: [\(idsString)]}}) {
+        query FeedUsers($ids: [Int!]!) {
+            users(where: {id: {_in: $ids}}) {
                 id
                 username
                 image {
@@ -852,7 +779,7 @@ extension HardcoverService {
         }
         """
         
-        let body: [String: Any] = ["query": query]
+        let body: [String: Any] = ["query": query, "variables": ["ids": userIds.sorted()]]
         guard let httpBody = try? JSONSerialization.data(withJSONObject: body) else { return [:] }
         req.httpBody = httpBody
         
@@ -874,7 +801,6 @@ extension HardcoverService {
             }
             return map
         } catch {
-            print("❌ [Feed] Failed to batch fetch user info: \(error)")
             return [:]
         }
     }

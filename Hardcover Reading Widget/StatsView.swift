@@ -3,6 +3,7 @@ import UIKit
 
 struct StatsView: View {
     let highlightGoalID: Int?
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var didRevealGoal = false
     @State private var readingStats: HardcoverService.ReadingStats?
@@ -37,6 +38,9 @@ struct StatsView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 100)
                 } else {
+                    WrappedLink().buttonStyle(.plain)
+                        .padding().background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                        .padding(.horizontal)
                     // Reading Statistics Section
                     if let stats = readingStats {
                         VStack(alignment: .leading, spacing: 16) {
@@ -214,7 +218,7 @@ struct StatsView: View {
             ReadingStatsShareCard(stats: readingStats, metrics: activity.metrics, atlas: atlasStore.atlas)
                 .frame(width: 390, height: 520)
         )
-        renderer.scale = UIScreen.main.scale
+        renderer.scale = displayScale
         shareImage = renderer.uiImage
         showingShare = shareImage != nil
     }

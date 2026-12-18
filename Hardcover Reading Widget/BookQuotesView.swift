@@ -42,13 +42,11 @@ struct BookQuotesView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                    Button("Close", systemImage: "xmark") { dismiss() }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
+                    Button("Add Quote", systemImage: "plus") {
                         showAddSheet = true
-                    } label: {
-                        Image(systemName: "plus")
                     }
                     .accessibilityLabel("Add Quote")
                 }
@@ -355,6 +353,9 @@ struct QuoteEditorSheet: View {
     @State private var isSaving = false
     @State private var errorMessage: String?
 
+    @State private var draftLoaded = false
+    @State private var draftAccount = HardcoverConfig.accountIdentifier
+
     private var parsedPage: Int? {
         let trimmed = pageText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -368,13 +369,23 @@ struct QuoteEditorSheet: View {
         }
     }
 
+    private var isEditing: Bool { if case .edit = mode { return true }; return false }
+
     private var canSave: Bool {
-        !entryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSaving
+        guard !entryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !isSaving else { return false }
+        if case .add = mode, !pageText.isEmpty { return validPage }
+        return true
+    }
+
+    private var validPage: Bool {
+        guard let n = parsedPage, n > 0, n <= Int32.max else { return false }
+        return (totalPages ?? 0) <= 0 || n <= (totalPages ?? 0)
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                QuoteCapture(text: $entryText, page: $pageText, detectPage: !isEditing, totalPages: totalPages)
                 Section {
                     TextEditor(text: $entryText)
                         .frame(minHeight: 150)
@@ -395,12 +406,14 @@ struct QuoteEditorSheet: View {
                                 .foregroundColor(.secondary)
                         }
                     }
+                    .disabled(isEditing)
                 } header: {
                     Text("Page Number")
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Optional – the page this quote is from.")
-                            .foregroundColor(.secondary)
+                        if isEditing { Text("Page numbers can only be set for new quotes.") }
+                        else if !pageText.isEmpty && !validPage { Text("Check the page number.").foregroundStyle(.red) }
+                        else { Text("Optional – the page this quote is from.").foregroundColor(.secondary) }
                         if let error = errorMessage {
                             Text(error)
                                 .foregroundColor(.red)
@@ -412,21 +425,24 @@ struct QuoteEditorSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel", systemImage: "xmark") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+                    Button("Save", systemImage: "checkmark") {
                         Task { await save() }
                     }
                     .disabled(!canSave)
                 }
             }
             .onAppear {
+                guard !draftLoaded else { return }
+                draftLoaded = true
                 entryText = existingEntry
                 if let page = existingPage {
                     pageText = "\(page)"
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .hardcoverAccountDidChange)) { _ in dismiss() }
             .interactiveDismissDisabled(isSaving)
             .overlay {
                 if isSaving {
@@ -442,38 +458,41 @@ struct QuoteEditorSheet: View {
 
     private func save() async {
         let trimmed = entryText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard canSave, draftAccount == HardcoverConfig.accountIdentifier else { return }
 
         await MainActor.run {
             isSaving = true
             errorMessage = nil
         }
 
-        let success: Bool
+        let success = await HardcoverWriteScope.$account.withValue(draftAccount) {
+            await persist(trimmed)
+        }
+
+        isSaving = false
+        if success {
+            onComplete(true)
+            dismiss()
+        } else {
+            errorMessage = String(localized: "Failed to save. Please try again.")
+        }
+    }
+
+    private func persist(_ trimmed: String) async -> Bool {
         switch mode {
         case .add:
-            success = await HardcoverService.createQuote(
+            return await HardcoverService.createQuote(
                 bookId: bookId,
                 editionId: editionId,
                 entry: trimmed,
                 page: parsedPage,
-                totalPages: totalPages
+                totalPages: totalPages.flatMap { $0 > 0 ? $0 : nil }
             )
         case .edit(let quoteId):
-            success = await HardcoverService.updateQuote(
+            return await HardcoverService.updateQuote(
                 quoteId: quoteId,
                 entry: trimmed
             )
-        }
-
-        await MainActor.run {
-            isSaving = false
-            if success {
-                onComplete(true)
-                dismiss()
-            } else {
-                errorMessage = "Failed to save. Please try again."
-            }
         }
     }
 }

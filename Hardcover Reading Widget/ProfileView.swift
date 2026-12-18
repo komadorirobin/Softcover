@@ -80,6 +80,7 @@ struct ProfileView: View {
                         }
                     }
                     Section("Library") {
+                        WrappedLink()
                         NavigationLink { StatsView() } label: { Label("Reading Stats", systemImage: "chart.bar") }
                         NavigationLink { HistoryView() } label: { Label("Reading History", systemImage: "clock") }
                         NavigationLink { UserListsView(username: profile.username, canCreate: true) } label: { Label("Lists", systemImage: "list.bullet") }
@@ -104,7 +105,7 @@ struct ProfileView: View {
                     TipJarView()
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
-                                Button("Close") { showingSupporterPack = false }
+                                Button("Close", systemImage: "xmark") { showingSupporterPack = false }
                             }
                         }
                 }

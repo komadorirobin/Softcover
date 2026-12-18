@@ -21,7 +21,8 @@ enum WidgetReaders {
         let token = WidgetSnapshotStore.token(kind: WidgetSync.readingKind)
         // App Group progress can be newer than the widget's own last-good snapshot.
         if let library = LibrarySnapshot.load(status: 2, maxAge: 300), !library.stale {
-            let books = await HardcoverService.fetchCurrentlyReading(forWidget: true)
+            var books = Array(library.books.prefix(10))
+            await HardcoverService.loadImagesForWidgets(books: &books)
             guard token == WidgetSnapshotStore.token(kind: token.kind) else { return .init(value: [], date: Date(), failed: true) }
             WidgetSnapshotStore.save(books, token: token, date: library.date)
             return .init(value: books, date: library.date, failed: false)
@@ -88,19 +89,28 @@ enum WidgetReaders {
     }
 
     static func quotes() async -> WidgetLoad<[HardcoverService.ReadingJournalQuote]> {
-        await load(kind: WidgetSync.quoteKind, freshFor: 3600, fallback: []) {
+        let legacyToken = WidgetSnapshotStore.token(kind: WidgetSync.quoteKind)
+        // Pre-cover snapshots still decode, but must not count as fresh metadata after upgrading.
+        let loaded: WidgetLoad<[HardcoverService.ReadingJournalQuote]> = await load(kind: WidgetSync.quoteKind, variant: "covers-v2", freshFor: 3600, fallback: []) {
             let user = try await LibraryAPI.identity()
             let data = try await LibraryAPI.request(quoteQuery, variables: ["userID": user.id])
             // Sample the whole journal, not just its newest entries, then bound the cache.
             return Array(try decodeQuotes(data).shuffled().prefix(250))
         }
+        if loaded.failed, loaded.value.isEmpty, !Task.isCancelled,
+           legacyToken == WidgetSnapshotStore.token(kind: WidgetSync.quoteKind),
+           let legacy = WidgetSnapshotStore.load([HardcoverService.ReadingJournalQuote].self, token: legacyToken, maxAge: 86400) {
+            return .init(value: legacy.payload, date: legacy.date, failed: true)
+        }
+        return loaded
     }
 
     static let quoteQuery = """
     query WidgetQuotes($userID: Int!) {
       reading_journals(where: {user_id: {_eq: $userID}, event: {_eq: "quote"}}, order_by: {id: desc}) {
         id entry book_id created_at
-        book { title contributions { author { name } } }
+        edition { image { url } cached_image }
+        book { title image { url } cached_image default_cover_edition { image { url } cached_image } contributions { author { name } } }
       }
     }
     """

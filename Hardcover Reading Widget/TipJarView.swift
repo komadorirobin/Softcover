@@ -5,7 +5,7 @@ import WidgetKit
 
 /// A small monetization experiment: a lifetime supporter unlock plus optional tips.
 struct TipJarView: View {
-    @StateObject private var store = SupporterStore()
+    @ObservedObject private var store = SupporterStore.shared
     @State private var purchasedProduct: Product?
     @State private var showThankYou = false
 
@@ -81,6 +81,7 @@ struct TipJarView: View {
                     Text(error)
                         .foregroundColor(.secondary)
                         .font(.subheadline)
+                    Button("Try Again") { Task { await store.loadProducts() } }
                 }
 
                 Button("Restore Purchase") {
@@ -108,6 +109,8 @@ struct TipJarView: View {
                     .foregroundColor(.secondary)
             }
         }
+        .disabled(store.isRestoring || store.isPurchasing)
+        .task { await store.loadProducts() }
         .navigationTitle("Support Softcover")
         .alert("Thank you! 🎉", isPresented: $showThankYou) {
             Button("OK", role: .cancel) { }
@@ -131,6 +134,7 @@ struct TipJarView: View {
 
 @MainActor
 final class SupporterStore: ObservableObject {
+    static let shared = SupporterStore()
     static let tipProductIDs = [
         "komadori.softcover.tip.small",
         "komadori.softcover.tip.medium",
@@ -139,7 +143,9 @@ final class SupporterStore: ObservableObject {
 
     @Published private(set) var products: [Product] = []
     @Published private(set) var isSupporter = SupporterAccess.isUnlocked
-    @Published private(set) var isLoading = true
+    @Published private(set) var isLoading = false
+    @Published private(set) var isPurchasing = false
+    private var entitlementRequest = UUID()
     @Published private(set) var isRestoring = false
     @Published private(set) var errorMessage: String?
     @Published var purchaseError: String?
@@ -156,18 +162,18 @@ final class SupporterStore: ObservableObject {
         products.filter { Self.tipProductIDs.contains($0.id) }
     }
 
-    init() {
+    private init() {
+        // Keep listening after the purchase sheet closes, including deferred approvals and refunds.
         transactionUpdates = Task { [weak self] in
             for await result in Transaction.updates {
                 guard !Task.isCancelled else { return }
-                if case .verified(let transaction) = result {
-                    await transaction.finish()
+                guard case .verified(let transaction) = result else { continue }
+                if SupporterAccess.grantsEntitlement(transaction.productID) {
                     await self?.refreshEntitlement()
-                }
+                } else if !Self.tipProductIDs.contains(transaction.productID) { continue }
+                await transaction.finish()
             }
         }
-
-        Task { await loadProducts() }
     }
 
     deinit {
@@ -175,6 +181,9 @@ final class SupporterStore: ObservableObject {
     }
 
     func purchase(_ product: Product) async -> Bool {
+        guard !isPurchasing, !isRestoring else { return false }
+        isPurchasing = true
+        defer { isPurchasing = false }
         do {
             let result = try await product.purchase()
             switch result {
@@ -184,6 +193,12 @@ final class SupporterStore: ObservableObject {
                     return false
                 }
                 if SupporterAccess.grantsEntitlement(transaction.productID) {
+                    guard transaction.revocationDate == nil else {
+                        await refreshEntitlement()
+                        await transaction.finish()
+                        return false
+                    }
+                    entitlementRequest = UUID()
                     setSupporter(true)
                 }
                 await transaction.finish()
@@ -203,6 +218,7 @@ final class SupporterStore: ObservableObject {
     }
 
     func restore() async {
+        guard !isRestoring, !isPurchasing else { return }
         isRestoring = true
         defer { isRestoring = false }
         do {
@@ -213,7 +229,11 @@ final class SupporterStore: ObservableObject {
         }
     }
 
-    private func loadProducts() async {
+    func loadProducts() async {
+        guard !isLoading, products.isEmpty || errorMessage != nil else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
         do {
             products = try await Product.products(for: SupporterAccess.productIDs + Self.tipProductIDs)
             if products.isEmpty {
@@ -225,10 +245,11 @@ final class SupporterStore: ObservableObject {
             errorMessage = String(localized: "Could not load purchase options. Please try again later.")
         }
         await refreshEntitlement()
-        isLoading = false
     }
 
     func refreshEntitlement() async {
+        let request = UUID()
+        entitlementRequest = request
         var unlocked = false
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result,
@@ -237,6 +258,7 @@ final class SupporterStore: ObservableObject {
             unlocked = true
             break
         }
+        guard request == entitlementRequest, !Task.isCancelled else { return }
         setSupporter(unlocked)
     }
 
@@ -257,19 +279,7 @@ final class SupporterStore: ObservableObject {
     /// Refreshes the shared entitlement on app launch, including after a reinstall,
     /// refund, or purchase made on another device.
     static func refreshSharedEntitlement() async {
-        var unlocked = false
-        for await result in Transaction.currentEntitlements {
-            guard case .verified(let transaction) = result,
-                  SupporterAccess.grantsEntitlement(transaction.productID),
-                  transaction.revocationDate == nil else { continue }
-            unlocked = true
-            break
-        }
-        let changed = SupporterAccess.isUnlocked != unlocked
-        SupporterAccess.isUnlocked = unlocked
-        if changed {
-            WidgetCenter.shared.reloadTimelines(ofKind: "QuoteWidget")
-        }
+        await shared.refreshEntitlement()
     }
 }
 

@@ -262,63 +262,18 @@ extension HardcoverService {
         return df.date(from: s)
     }
     
-    /// Publish a public review for a given user_book.
-    /// Adjust mutation/fields to match your GraphQL schema if needed.
     static func publishReview(userBookId: Int, text: String, hasSpoilers: Bool) async -> Bool {
-        guard !HardcoverConfig.apiKey.isEmpty else { return false }
-        guard let url = URL(string: "https://api.hardcover.app/v1/graphql") else { return false }
-        
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(HardcoverConfig.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
-        
-        // Convert plain text into a minimal Slate JSON document
-        // Split on newlines -> one paragraph per line
-        let paragraphs = text
-            .split(whereSeparator: { $0.isNewline })
-            .map { String($0) }
-            .map { line in
-                [
-                    "data": [:] as [String: Any],
-                    "object": "block",
-                    "type": "paragraph",
-                    "children": [[
-                        "object": "text",
-                        "text": line
-                    ]]
-                ] as [String: Any]
-            }
-        // If text was empty or only newlines (should be filtered by caller), ensure at least one empty paragraph
-        let slate: [Any] = paragraphs.isEmpty ? [[
-            "data": [:] as [String: Any],
-            "object": "block",
-            "type": "paragraph",
-            "children": [[
-                "object": "text",
-                "text": ""
-            ]]
-        ] as [String: Any]] : paragraphs
-        
-        // reviewed_at as yyyy-MM-dd
-        let df = DateFormatter()
-        df.calendar = Calendar(identifier: .gregorian)
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.timeZone = TimeZone(secondsFromGMT: 0)
-        df.dateFormat = "yyyy-MM-dd"
-        let reviewedAt = df.string(from: Date())
-        
-        // Build update object
+        let paragraphs: [[String: Any]] = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map {
+            ["data": [:] as [String: Any], "object": "block", "type": "paragraph",
+             "children": [["object": "text", "text": String($0)]]]
+        }
+        // Only edit fields owned by the review form. Omit private notes, links and sponsorship.
         let object: [String: Any] = [
             "review_has_spoilers": hasSpoilers,
-            "private_notes": "",
-            "review_slate": slate,
-            "reviewed_at": reviewedAt,
-            "url": NSNull(),
-            "media_url": NSNull(),
-            "sponsored_review": false
+            "review_slate": paragraphs,
+            "reviewed_at": ReleaseDate.localDay(Date())
         ]
-        
+
         let mutation = """
         mutation UpdateUserBook($id: Int!, $object: UserBookUpdateInput!) {
           updateResponse: update_user_book(id: $id, object: $object) {
@@ -327,28 +282,14 @@ extension HardcoverService {
           }
         }
         """
-        let body: [String: Any] = [
-            "query": mutation,
-            "variables": [
-                "id": userBookId,
-                "object": object
-            ]
-        ]
-        
         do {
-            request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
-            let (data, _) = try await HardcoverHTTP.shared.data(for: request)
-            if let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                if let errors = root["errors"] as? [[String: Any]], !errors.isEmpty { return false }
-                if let dataDict = root["data"] as? [String: Any],
-                   let update = dataDict["updateResponse"] as? [String: Any] {
-                    if let err = update["error"] as? String, !err.isEmpty { return false }
-                    return update["userBook"] != nil
-                }
-            }
-            return false
-        } catch {
-            return false
-        }
+            let data = try await LibraryAPI.request(mutation, variables: ["id": userBookId, "object": object])
+            guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let payload = root["data"] as? [String: Any],
+                  let update = payload["updateResponse"] as? [String: Any],
+                  (update["error"] as? String)?.isEmpty != false,
+                  let book = update["userBook"] as? [String: Any] else { return false }
+            return book["id"] as? Int == userBookId
+        } catch { return false }
     }
 }

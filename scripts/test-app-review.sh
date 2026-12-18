@@ -12,3 +12,4 @@ fi
 node scripts/validate-app-schema.cjs
 node scripts/validate-catalog-schema.cjs
 node scripts/validate-widget-schema.cjs
+node scripts/validate-inline-schema.cjs

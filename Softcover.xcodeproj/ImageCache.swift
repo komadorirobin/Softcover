@@ -23,11 +23,23 @@ actor ImageCache {
     }()
 
     // Hämta bild (minne -> disk -> nät). Optionellt downsample med maxPixel (längsta sidan).
+    @available(*, deprecated, message: "Use image(for:maxPixel:cacheKeySuffix:traitCollection:) with the destination view's traits")
     func image(for url: URL, maxPixel: Int? = nil, cacheKeySuffix: String? = nil) async throws -> UIImage {
+        try await image(for: url, maxPixel: maxPixel, cacheKeySuffix: cacheKeySuffix, traitCollection: .current)
+    }
+
+    func image(for url: URL, maxPixel: Int? = nil, cacheKeySuffix: String? = nil, traitCollection: UITraitCollection) async throws -> UIImage {
+        let scale = traitCollection.displayScale
         let key = cacheKey(for: url, maxPixel: maxPixel, suffix: cacheKeySuffix)
 
         // 1) Minne
         if let cached = memory.object(forKey: key as NSString) {
+            if cached.scale != scale, let cgImage = cached.cgImage {
+                return UIImage(cgImage: cgImage, scale: scale, orientation: cached.imageOrientation)
+            }
+            if cached.scale != scale, let ciImage = cached.ciImage {
+                return UIImage(ciImage: ciImage, scale: scale, orientation: cached.imageOrientation)
+            }
             return cached
         }
 
@@ -35,7 +47,7 @@ actor ImageCache {
         let diskURL = diskURLForKey(key)
         if fileManager.fileExists(atPath: diskURL.path) {
             if let data = try? Data(contentsOf: diskURL),
-               let img = UIImage(data: data, scale: UIScreen.main.scale) {
+               let img = UIImage(data: data, scale: scale) {
                 memory.setObject(img, forKey: key as NSString)
                 return img
             }
@@ -49,9 +61,9 @@ actor ImageCache {
         // 4) Downsample vid behov
         let finalImage: UIImage
         if let maxPixel {
-            finalImage = (downsampledImage(data: data, maxPixel: maxPixel) ?? UIImage(data: data)) ?? UIImage()
+            finalImage = (downsampledImage(data: data, maxPixel: maxPixel, traitCollection: traitCollection) ?? UIImage(data: data, scale: scale)) ?? UIImage()
         } else {
-            finalImage = UIImage(data: data) ?? UIImage()
+            finalImage = UIImage(data: data, scale: scale) ?? UIImage()
         }
 
         // 5) Cachea
@@ -109,8 +121,9 @@ actor ImageCache {
     }
 
     // Effektiv downsampling till given maxPixel (längsta sidan)
-    private func downsampledImage(data: Data, maxPixel: Int) -> UIImage? {
-        guard maxPixel > 0 else { return UIImage(data: data) }
+    private func downsampledImage(data: Data, maxPixel: Int, traitCollection: UITraitCollection) -> UIImage? {
+        let scale = traitCollection.displayScale
+        guard maxPixel > 0 else { return UIImage(data: data, scale: scale) }
         let srcOptions: [CFString: Any] = [
             kCGImageSourceShouldCache: false,
             kCGImageSourceTypeIdentifierHint: (UTType.jpeg.identifier as CFString)
@@ -127,7 +140,7 @@ actor ImageCache {
         guard let cgImg = CGImageSourceCreateThumbnailAtIndex(src, 0, downOptions as CFDictionary) else {
             return nil
         }
-        return UIImage(cgImage: cgImg, scale: UIScreen.main.scale, orientation: .up)
+        return UIImage(cgImage: cgImg, scale: scale, orientation: .up)
     }
 }
 
@@ -141,6 +154,7 @@ struct AsyncCachedImage<Content: View, Placeholder: View>: View {
 
     @State private var uiImage: UIImage?
     @State private var task: Task<Void, Never>?
+    @Environment(\.displayScale) private var displayScale
 
     init(
         url: URL?,
@@ -169,6 +183,12 @@ struct AsyncCachedImage<Content: View, Placeholder: View>: View {
                     .onAppear(perform: startLoadingIfNeeded)
             }
         }
+        .onChange(of: displayScale) { _, _ in
+            task?.cancel()
+            task = nil
+            uiImage = nil
+            startLoadingIfNeeded()
+        }
         .onDisappear {
             task?.cancel()
             task = nil
@@ -181,9 +201,12 @@ struct AsyncCachedImage<Content: View, Placeholder: View>: View {
         task = Task {
             if Task.isCancelled { return }
             do {
-                let img = try await ImageCache.shared.image(for: url, maxPixel: maxPixel)
+                let img = try await ImageCache.shared.image(for: url, maxPixel: maxPixel, traitCollection: UITraitCollection(displayScale: displayScale))
                 if Task.isCancelled { return }
-                await MainActor.run { self.uiImage = img }
+                await MainActor.run {
+                    guard !Task.isCancelled else { return }
+                    self.uiImage = img
+                }
             } catch {
                 // Tyst fel – placeholder eller dataFallback visas redan
             }

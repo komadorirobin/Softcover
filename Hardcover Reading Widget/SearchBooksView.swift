@@ -3,7 +3,7 @@ import SwiftUI
 struct SearchBooksView: View {
     @StateObject private var store = BookSearchStore()
     @State private var query = ""
-    @State private var searchType = SearchType.books
+    @State private var searchType = BookSearchAPI.Kind.book
     @State private var selectedBook: BookProgress?
     @State private var history: [String] = []
     @State private var workingID: Int?
@@ -12,6 +12,7 @@ struct SearchBooksView: View {
     @State private var showingEditions = false
     @State private var showingSettings = false
     @State private var showingScanner = false
+    @State private var showingBatch = false
     @State private var actionError: String?
     @State private var searchRevision = 0
     @AppStorage("HardcoverAuthRevision", store: AppGroup.defaults) private var authRevision = ""
@@ -19,27 +20,25 @@ struct SearchBooksView: View {
 
     let onDone: (Bool) -> Void
 
-    private enum SearchType: String, CaseIterable {
-        case books = "Books", users = "Users"
-        var queryType: String { self == .books ? "book" : "user" }
-    }
-
     private var request: BookSearchStore.Request {
-        .init(text: query, type: searchType.queryType, account: HardcoverConfig.accountIdentifier)
+        .init(text: query, type: searchType, account: HardcoverConfig.accountIdentifier)
     }
-    private var taskID: String { "\(request.account)|\(request.type)|\(request.text)|\(searchRevision)" }
+    private var taskID: String { "\(authRevision)|\(searchType)|\(query)|\(searchRevision)" }
     private var historyKey: String { "SearchHistory.\(HardcoverRequestScheduler.accountKey(request.account))" }
 
     var body: some View {
         NavigationStack {
             List {
                 Picker("Search Type", selection: $searchType) {
-                    ForEach(SearchType.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+                    ForEach(BookSearchAPI.Kind.allCases, id: \.self) { Text(LocalizedStringKey($0.title)).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .listRowSeparator(.hidden)
 
                 if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if searchType == .book {
+                        Button("Scan multiple books", systemImage: "books.vertical") { showingBatch = true }
+                    }
                     if !history.isEmpty {
                         Section {
                             ForEach(history, id: \.self) { term in
@@ -64,7 +63,7 @@ struct SearchBooksView: View {
                     if let error = store.error {
                         InlineLoadError(message: error) { searchRevision += 1 }
                     }
-                    if searchType == .books {
+                    if searchType == .book {
                         ForEach(store.books) { book in
                             BookRow(
                                 book: book,
@@ -117,24 +116,22 @@ struct SearchBooksView: View {
             .listStyle(.plain)
             .navigationTitle("Search")
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: Text(searchType == .books ? LocalizedStringKey("Title, author, or ISBN") : LocalizedStringKey("Username or name")))
+                        prompt: Text(searchType == .book ? LocalizedStringKey("Title, author, or ISBN") : LocalizedStringKey("Username or name")))
             .onSubmit(of: .search) { rememberQuery(); searchRevision += 1 }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { showingSettings = true } label: { Image(systemName: "gearshape") }
-                        .accessibilityLabel("Settings")
+                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
                 }
-                if searchType == .books {
+                if searchType == .book {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button { showingScanner = true } label: { Image(systemName: "barcode.viewfinder") }
-                            .accessibilityLabel("Scan barcode")
+                        Button("Scan barcode", systemImage: "barcode.viewfinder") { showingScanner = true }
                     }
                 }
             }
             .navigationDestination(item: $selectedBook) { BookDetailView(book: $0) }
             .task(id: taskID) {
                 await store.search(request)
-                if store.completed { rememberQuery() }
+                if !Task.isCancelled, store.completed { rememberQuery() }
             }
             .task(id: authRevision) {
                 selectedBook = nil
@@ -144,8 +141,9 @@ struct SearchBooksView: View {
                 history = AppGroup.defaults.stringArray(forKey: historyKey) ?? []
             }
             .sheet(isPresented: $showingSettings) { ApiKeySettingsView { _ in } }
+            .sheet(isPresented: $showingBatch) { BatchBooksView() }
             .sheet(isPresented: $showingScanner) {
-                BarcodeScannerView { code in showingScanner = false; searchType = .books; query = code }
+                BarcodeScannerView { code in showingScanner = false; searchType = .book; query = code }
             }
             .sheet(isPresented: $showingEditions) {
                 if let book = pendingBook {
@@ -165,6 +163,7 @@ struct SearchBooksView: View {
         case 1: return NSLocalizedString("Want to Read", comment: "")
         case 2: return NSLocalizedString("Currently Reading", comment: "")
         case 3: return NSLocalizedString("Read", comment: "")
+        case 4: return NSLocalizedString("Paused", comment: "")
         case 5: return NSLocalizedString("Did Not Finish", comment: "")
         default: return nil
         }

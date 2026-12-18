@@ -2,7 +2,6 @@ import Foundation
 
 // MARK: - Quote Models
 
-
 // MARK: - Quotes Extension
 
 extension HardcoverService {
@@ -11,7 +10,6 @@ extension HardcoverService {
 
     static func fetchAllQuotes() async -> [Quote] {
         guard !HardcoverConfig.apiKey.isEmpty else {
-            print("❌ fetchAllQuotes: No API key available")
             return []
         }
 
@@ -39,16 +37,15 @@ extension HardcoverService {
                     return id
                 }
             } catch {
-                print("❌ fetchAllQuotes: Failed to get user ID: \(error)")
             }
             return nil
         }() else { return [] }
 
         let query = """
-        query {
+        query AllQuotes($userId: Int!) {
           user_books(
             where: {
-              user_id: {_eq: \(userId)},
+              user_id: {_eq: $userId},
               reading_journals: {event: {_eq: "quote"}}
             }
           ) {
@@ -74,7 +71,7 @@ extension HardcoverService {
         }
         """
 
-        let body: [String: Any] = ["query": query]
+        let body: [String: Any] = ["query": query, "variables": ["userId": userId]]
         guard let jsonData = try? JSONSerialization.data(withJSONObject: body) else { return [] }
 
         request.httpBody = jsonData
@@ -84,19 +81,11 @@ extension HardcoverService {
 
             if let httpResponse = response as? HTTPURLResponse,
                !(200...299).contains(httpResponse.statusCode) {
-                print("❌ fetchAllQuotes HTTP error: \(httpResponse.statusCode)")
                 return []
-            }
-
-
-            // Debug: log raw response
-            if let responseString = String(data: data, encoding: .utf8) {
-                print("📥 fetchAllQuotes response: \(responseString.prefix(500))")
             }
 
             if let jsonCheck = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let errors = jsonCheck["errors"] as? [[String: Any]], !errors.isEmpty {
-                print("❌ fetchAllQuotes errors: \(errors)")
                 return []
             }
             guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -141,11 +130,9 @@ extension HardcoverService {
                 }
             }
 
-            print("[Quotes] Fetched \(allQuotes.count) quotes from \(userBooks.count) books")
             return allQuotes
 
         } catch {
-            print("❌ fetchAllQuotes error: \(error)")
             return []
         }
     }
@@ -165,11 +152,10 @@ extension HardcoverService {
 
     // MARK: - Create a new quote
 
-    static func createQuote(bookId: Int, editionId: Int?, entry: String, page: Int? = nil, totalPages: Int? = nil, privacySettingId: Int = 1) async -> Bool {
-        guard !HardcoverConfig.apiKey.isEmpty else {
-            print("❌ createQuote: No API key available")
-            return false
-        }
+    static func createQuote(bookId: Int, editionId: Int?, entry: String, page: Int? = nil, totalPages: Int? = nil) async -> Bool {
+        let account = HardcoverConfig.accountIdentifier
+        guard let privacySettingId = try? await LibraryAPI.privacySetting(),
+              account == HardcoverConfig.accountIdentifier else { return false }
 
         guard let url = URL(string: "https://api.hardcover.app/v1/graphql") else { return false }
 
@@ -220,26 +206,11 @@ extension HardcoverService {
         guard let jsonData = try? JSONSerialization.data(withJSONObject: body) else { return false }
         request.httpBody = jsonData
 
-        // Debug: log what we're sending
-        if let bodyString = String(data: jsonData, encoding: .utf8) {
-            print("📤 Create quote request body: \(bodyString.prefix(500))")
-        }
-
         do {
-            let (data, response) = try await HardcoverHTTP.shared.data(for: request)
-
-            if let httpResponse = response as? HTTPURLResponse {
-                print("📡 Create quote response status: \(httpResponse.statusCode)")
-            }
-
-            // Debug: log the full response
-            if let responseString = String(data: data, encoding: .utf8) {
-                print("📥 Create quote response: \(responseString.prefix(500))")
-            }
+            let (data, _) = try await HardcoverHTTP.shared.data(for: request)
 
             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 if let errors = json["errors"] as? [[String: Any]], !errors.isEmpty {
-                    print("❌ Create quote errors: \(errors)")
                     return false
                 }
 
@@ -247,7 +218,6 @@ extension HardcoverService {
                    let insertResult = dataObj["insert_reading_journal"] as? [String: Any],
                    let journal = insertResult["reading_journal"] as? [String: Any],
                    let _ = journal["id"] as? Int {
-                    print("✅ Quote created successfully")
                     return true
                 }
             }
@@ -255,7 +225,6 @@ extension HardcoverService {
             return false
 
         } catch {
-            print("❌ createQuote error: \(error)")
             return false
         }
     }
@@ -264,7 +233,6 @@ extension HardcoverService {
 
     static func updateQuote(quoteId: Int, entry: String) async -> Bool {
         guard !HardcoverConfig.apiKey.isEmpty else {
-            print("❌ updateQuote: No API key available")
             return false
         }
 
@@ -298,21 +266,17 @@ extension HardcoverService {
         request.httpBody = jsonData
 
         do {
-            let (data, response) = try await HardcoverHTTP.shared.data(for: request)
-
-            if let httpResponse = response as? HTTPURLResponse {
-                print("📡 Update quote response status: \(httpResponse.statusCode)")
-            }
+            let (data, _) = try await HardcoverHTTP.shared.data(for: request)
 
             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 if let errors = json["errors"] as? [[String: Any]], !errors.isEmpty {
-                    print("❌ Update quote errors: \(errors)")
                     return false
                 }
 
                 if let dataObj = json["data"] as? [String: Any],
-                   let _ = dataObj["update_reading_journal"] as? [String: Any] {
-                    print("✅ Quote updated successfully")
+                   let updated = dataObj["update_reading_journal"] as? [String: Any],
+                   let journal = updated["reading_journal"] as? [String: Any],
+                   journal["id"] as? Int == quoteId {
                     return true
                 }
             }
@@ -320,7 +284,6 @@ extension HardcoverService {
             return false
 
         } catch {
-            print("❌ updateQuote error: \(error)")
             return false
         }
     }
@@ -329,7 +292,6 @@ extension HardcoverService {
 
     static func deleteQuote(quoteId: Int) async -> Bool {
         guard !HardcoverConfig.apiKey.isEmpty else {
-            print("❌ deleteQuote: No API key available")
             return false
         }
 
@@ -357,21 +319,16 @@ extension HardcoverService {
         request.httpBody = jsonData
 
         do {
-            let (data, response) = try await HardcoverHTTP.shared.data(for: request)
-
-            if let httpResponse = response as? HTTPURLResponse {
-                print("📡 Delete quote response status: \(httpResponse.statusCode)")
-            }
+            let (data, _) = try await HardcoverHTTP.shared.data(for: request)
 
             if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 if let errors = json["errors"] as? [[String: Any]], !errors.isEmpty {
-                    print("❌ Delete quote errors: \(errors)")
                     return false
                 }
 
                 if let dataObj = json["data"] as? [String: Any],
-                   let _ = dataObj["delete_reading_journal"] as? [String: Any] {
-                    print("✅ Quote deleted successfully")
+                   let deleted = dataObj["delete_reading_journal"] as? [String: Any],
+                   deleted["id"] as? Int == quoteId {
                     return true
                 }
             }
@@ -379,7 +336,6 @@ extension HardcoverService {
             return false
 
         } catch {
-            print("❌ deleteQuote error: \(error)")
             return false
         }
     }

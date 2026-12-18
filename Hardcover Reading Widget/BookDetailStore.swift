@@ -154,7 +154,7 @@ final class BookDetailStore: ObservableObject {
         let value = try JSONDecoder().decode(Response.self, from: data).data
         let counts = Dictionary(grouping: value.likes, by: \.likeable_id).mapValues(\.count)
         let mine = Set(value.mine.map(\.likeable_id))
-        return Dictionary(uniqueKeysWithValues: ids.map { ($0, (counts[$0] ?? 0, mine.contains($0))) })
+        return Dictionary(uniqueKeysWithValues: Set(ids).map { ($0, (counts[$0] ?? 0, mine.contains($0))) })
     }
 
     func loadQuotes(fresh: Bool = false) async {

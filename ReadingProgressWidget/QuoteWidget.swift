@@ -1,6 +1,7 @@
 import WidgetKit
 import SwiftUI
 import AppIntents
+import UIKit
 
 struct QuoteWidgetProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> QuoteEntry {
@@ -17,26 +18,36 @@ struct QuoteWidgetProvider: AppIntentTimelineProvider {
     
     func snapshot(for configuration: QuoteUpdateIntervalIntent, in context: Context) async -> QuoteEntry {
         if context.isPreview { return placeholder(in: context) }
+        let account = HardcoverConfig.accountIdentifier
         let loaded = await WidgetReaders.quotes()
-        return makeEntry(quotes: loaded.value, configuration: configuration, failed: loaded.failed)
+        return await makeEntry(quotes: loaded.value, configuration: configuration, failed: loaded.failed, account: account)
     }
     
     func timeline(for configuration: QuoteUpdateIntervalIntent, in context: Context) async -> Timeline<QuoteEntry> {
+        let account = HardcoverConfig.accountIdentifier
         let loaded = await WidgetReaders.quotes()
         let updateHours = (configuration.updateInterval ?? .fourHours).hours
-        let entry = makeEntry(quotes: loaded.value, configuration: configuration, failed: loaded.failed)
+        let entry = await makeEntry(quotes: loaded.value, configuration: configuration, failed: loaded.failed, account: account)
         let interval = loaded.failed ? 900 : TimeInterval(updateHours * 3600)
         return Timeline(entries: [entry], policy: .after(Date().addingTimeInterval(interval)))
     }
 
-    private func makeEntry(quotes: [HardcoverService.ReadingJournalQuote], configuration: QuoteUpdateIntervalIntent, failed: Bool) -> QuoteEntry {
+    private func makeEntry(quotes: [HardcoverService.ReadingJournalQuote], configuration: QuoteUpdateIntervalIntent,
+                           failed: Bool, account: String) async -> QuoteEntry {
+        guard account == HardcoverConfig.accountIdentifier, !Task.isCancelled else {
+            return emptyEntry(configuration: configuration, failed: true)
+        }
         guard let picked = quotes.randomElement() else {
-            let message = HardcoverConfig.apiKey.isEmpty ? "Sign in to Hardcover" : (failed ? "Could not load quotes" : "No quotes found. Add quotes to your Reading Journal on Hardcover!")
-            return QuoteEntry(date: Date(), quote: NSLocalizedString(message, comment: "Quote widget empty state"), bookTitle: "", authorName: "", quoteId: nil, bookId: nil, configuration: configuration)
+            return emptyEntry(configuration: configuration, failed: failed)
         }
         let authorNames = picked.book.contributions
             .compactMap { $0.author?.name }
             .joined(separator: ", ")
+        // Only download the selected cover, not the whole journal. Reuse the widget image cache.
+        let cover = await HardcoverService.loadWidgetCover(from: picked.coverURLs)
+        guard account == HardcoverConfig.accountIdentifier, !Task.isCancelled else {
+            return emptyEntry(configuration: configuration, failed: true)
+        }
 
         return QuoteEntry(
             date: Date(),
@@ -45,9 +56,16 @@ struct QuoteWidgetProvider: AppIntentTimelineProvider {
             authorName: authorNames.isEmpty ? NSLocalizedString("Unknown Author", comment: "") : authorNames,
             quoteId: picked.id,
             bookId: picked.bookId,
-            configuration: configuration
+            configuration: configuration,
+            coverImageData: cover
         )
 
+    }
+
+    private func emptyEntry(configuration: QuoteUpdateIntervalIntent, failed: Bool) -> QuoteEntry {
+        let message = HardcoverConfig.apiKey.isEmpty ? "Sign in to Hardcover" : (failed ? "Could not load quotes" : "No quotes found. Add quotes to your Reading Journal on Hardcover!")
+        return QuoteEntry(date: Date(), quote: NSLocalizedString(message, comment: "Quote widget empty state"),
+            bookTitle: "", authorName: "", quoteId: nil, bookId: nil, configuration: configuration)
     }
 }
 
@@ -59,6 +77,19 @@ struct QuoteEntry: TimelineEntry {
     let quoteId: Int?
     let bookId: Int?
     let configuration: QuoteUpdateIntervalIntent
+    let coverImageData: Data?
+
+    init(date: Date, quote: String, bookTitle: String, authorName: String, quoteId: Int?, bookId: Int?,
+         configuration: QuoteUpdateIntervalIntent, coverImageData: Data? = nil) {
+        self.date = date
+        self.quote = quote
+        self.bookTitle = bookTitle
+        self.authorName = authorName
+        self.quoteId = quoteId
+        self.bookId = bookId
+        self.configuration = configuration
+        self.coverImageData = coverImageData
+    }
     
     /// Deep link URL for opening this specific quote in the app
     var deepLinkURL: URL? {
@@ -80,6 +111,19 @@ struct QuoteWidgetView: View {
     @Environment(\.widgetFamily) var family
     @Environment(\.widgetRenderingMode) var renderingMode
     @Environment(\.showsWidgetContainerBackground) var showsBackground
+
+    var body: some View {
+        QuoteWidgetCard(entry: entry, family: family, renderingMode: renderingMode, showsBackground: showsBackground)
+    }
+}
+
+/// The same card is used by WidgetKit and the account-free layout test host.
+struct QuoteWidgetCard: View {
+    let entry: QuoteEntry
+    let family: WidgetFamily
+    let renderingMode: WidgetRenderingMode
+    let showsBackground: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     // Older widget configurations don't contain appearance parameters.
     private var theme: QuoteColorTheme { entry.configuration.colorTheme ?? .classic }
@@ -123,81 +167,40 @@ struct QuoteWidgetView: View {
         .padding()
     }
 
-    @ViewBuilder
     private var content: some View {
-        if family == .systemSmall {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    quoteIcon(size: 18)
-                    Spacer()
-                    refreshButton(size: 13)
-                }
-                .padding(.bottom, 6)
+        VStack(alignment: .leading, spacing: family == .systemLarge ? 12 : 8) {
+            quoteText
+                .font(.system(quoteTextStyle, design: fontDesign))
+                .lineLimit(family == .systemLarge ? 14 : 6)
+                .minimumScaleFactor(0.85)
+                // Fixed small widgets cannot grow; avoid splitting even single words at AX sizes.
+                .dynamicTypeSize(...(family == .systemSmall ? .xxxLarge : .accessibility5))
+                .multilineTextAlignment(.leading)
+                .accessibilityLabel(entry.quote)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // Reserve a narrow strip for the corner control, not a full-height header row.
+                .padding(.trailing, family == .systemSmall ? 36 : 32)
 
-                Text(entry.quote)
-                    .font(.system(.caption, design: fontDesign))
-                    .lineLimit(8)
-                    .minimumScaleFactor(0.5)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-                if !entry.bookTitle.isEmpty {
-                    attribution(style: .caption2)
-                        .padding(.top, 6)
-                }
+            if !entry.bookTitle.isEmpty {
+                attribution
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(12)
-        } else if family == .systemLarge {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    quoteIcon(size: 28)
-                    Spacer()
-                    refreshButton(size: 17)
-                }
-
-                Text(entry.quote)
-                    .font(.system(.title3, design: fontDesign))
-                    .lineLimit(14)
-                    .minimumScaleFactor(0.65)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-                if !entry.bookTitle.isEmpty {
-                    attribution(style: .subheadline, lineLimit: 2)
-                }
-            }
-            .padding(16)
-        } else {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Spacer()
-                    refreshButton(size: 15)
-                }
-                .padding(.bottom, 2)
-
-                Text(entry.quote)
-                    .font(.system(.callout, design: fontDesign))
-                    .lineLimit(6)
-                    .minimumScaleFactor(0.5)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-                Spacer(minLength: 6)
-
-                if !entry.bookTitle.isEmpty {
-                    HStack(alignment: .top, spacing: 8) {
-                        quoteIcon(size: 22)
-                        attribution(style: .caption)
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+        }
+        .padding(family == .systemSmall ? 12 : 16)
+        .overlay(alignment: .topTrailing) {
+            refreshButton(size: family == .systemSmall ? 13 : 15)
+                .padding(2)
         }
     }
 
-    private func quoteIcon(size: CGFloat) -> some View {
-        Image(systemName: "quote.opening")
-            .font(.system(size: size))
-            .foregroundStyle(foregroundColor.opacity(0.8))
-            .accessibilityHidden(true)
+    private var quoteTextStyle: Font.TextStyle {
+        family == .systemSmall ? .caption : (family == .systemLarge ? .title3 : .callout)
+    }
+
+    private var quoteText: Text {
+        // Keep the mark in the first line, without a header or a narrower text column.
+        guard !entry.bookTitle.isEmpty else { return Text(entry.quote) }
+        return Text(Image(systemName: "quote.opening")) + Text(" ") + Text(entry.quote)
     }
 
     private func refreshButton(size: CGFloat) -> some View {
@@ -212,18 +215,39 @@ struct QuoteWidgetView: View {
         .accessibilityLabel("Refresh Quote")
     }
 
-    private func attribution(style: Font.TextStyle, lineLimit: Int = 1) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(entry.bookTitle)
-                .font(.system(style, design: fontDesign, weight: .semibold))
-                .foregroundStyle(foregroundColor.opacity(0.9))
-                .lineLimit(lineLimit)
+    private var attribution: some View {
+        let style: Font.TextStyle = family == .systemSmall ? .caption2 : (family == .systemLarge ? .subheadline : .caption)
+        let coverWidth: CGFloat = family == .systemSmall ? 16 : (family == .systemLarge ? 28 : 20)
+        return HStack(spacing: 8) {
+            Group {
+                if let data = entry.coverImageData, let image = UIImage(data: data) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(foregroundColor.opacity(0.12))
+                        .overlay { Image(systemName: "book.closed").font(.system(size: coverWidth * 0.55)) }
+                }
+            }
+            .frame(width: coverWidth, height: coverWidth * 1.5)
+            .clipShape(RoundedRectangle(cornerRadius: 2))
+            .accessibilityHidden(true)
 
-            Text(entry.authorName)
-                .font(.system(style, design: fontDesign))
-                .foregroundStyle(foregroundColor.opacity(0.7))
-                .lineLimit(lineLimit)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.bookTitle)
+                    .font(.system(style, design: fontDesign, weight: .semibold))
+                    .foregroundStyle(foregroundColor.opacity(0.9))
+                    .lineLimit(family == .systemLarge ? 2 : 1)
+                if !entry.authorName.isEmpty && !typeSize.isAccessibilitySize {
+                    Text(entry.authorName)
+                        .font(.system(style, design: fontDesign))
+                        .foregroundStyle(foregroundColor.opacity(0.7))
+                        .lineLimit(1)
+                }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -238,6 +262,7 @@ struct QuoteWidget: Widget {
         .configurationDisplayName("Reading Quote")
         .description("Display a random quote from your Reading Journal")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .contentMarginsDisabled()
     }
 
     private func widgetURL(for entry: QuoteEntry) -> URL? {
@@ -249,6 +274,7 @@ struct QuoteWidget: Widget {
     }
 }
 
+#if !QUOTE_WIDGET_FIXTURE
 #Preview(as: .systemSmall) {
     QuoteWidget()
 } timeline: {
@@ -271,7 +297,6 @@ struct QuoteWidget: Widget {
         configuration: QuoteUpdateIntervalIntent()
     )
 }
-
 #Preview(as: .systemMedium) {
     QuoteWidget()
 } timeline: {
@@ -308,3 +333,4 @@ struct QuoteWidget: Widget {
         configuration: QuoteUpdateIntervalIntent(colorTheme: .forest, font: .rounded)
     )
 }
+#endif

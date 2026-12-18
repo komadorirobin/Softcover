@@ -110,12 +110,11 @@ struct ReadingProgressEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.disabled(saving)
+                    Button("Cancel", systemImage: "xmark") { dismiss() }.disabled(saving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button { Task { await save() } } label: {
-                        if saving { ProgressView() } else { Text("Save") }
-                    }.disabled(saving || !draft.isValid || draft.units == baselineUnits)
+                    Button(saving ? "Saving…" : "Save", systemImage: "checkmark") { Task { await save() } }
+                        .disabled(saving || !draft.isValid || draft.units == baselineUnits)
                 }
             }
             .interactiveDismissDisabled(saving)

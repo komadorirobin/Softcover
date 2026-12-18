@@ -59,9 +59,9 @@ struct ReadingDeadlineView: View {
             .navigationTitle("Reading deadline")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
+                    Button("Save", systemImage: "checkmark") {
                         guard let bookID = book.bookId else { return }
                         activity.setDeadline(for: bookID, targetDate: targetDate)
                         dismiss()

@@ -52,7 +52,7 @@ struct CatalogEntitySearch: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } } }
             .task(id: query) {
                 do {
                     try await Task.sleep(for: .milliseconds(350))
@@ -125,7 +125,7 @@ struct CatalogCoverEditionPicker: View {
             }
             .navigationTitle("Choose cover edition")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } } }
             .task { await loadMore() }
         }
     }

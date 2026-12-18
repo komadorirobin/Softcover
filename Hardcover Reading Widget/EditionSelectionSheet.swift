@@ -30,7 +30,7 @@ struct EditionSelectionSheet: View {
     }
 
     var body: some View {
-        NavigationView {
+        NavigationStack {
             Group {
                 if editions.isEmpty {
                     VStack(spacing: 12) {
@@ -68,13 +68,13 @@ struct EditionSelectionSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(NSLocalizedString("Cancel", comment: "Cancel button")) {
+                    Button("Cancel", systemImage: "xmark") {
                         onCancel()
                         dismiss()
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(NSLocalizedString("Save", comment: "Save button")) {
+                    Button("Save", systemImage: "checkmark") {
                         onSave(selectedId)
                         dismiss()
                     }

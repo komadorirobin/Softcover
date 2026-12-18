@@ -100,8 +100,7 @@ struct WantToReadView: View {
                     .accessibilityValue(Text(LocalizedStringKey(selectedSort.title)))
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showingSettings = true } label: { Image(systemName: "gearshape") }
-                        .accessibilityLabel("Settings")
+                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
                 }
             }
             .navigationDestination(item: $selectedBook) { book in BookDetailView(book: book) }
@@ -127,7 +126,9 @@ struct WantToReadView: View {
             .onChange(of: searchText) { _, _ in refreshVisibleBooks() }
             .onChange(of: selectedFilter) { _, _ in refreshVisibleBooks() }
             .onChange(of: selectedSort) { _, _ in refreshVisibleBooks() }
-            .onReceive(NotificationCenter.default.publisher(for: .libraryDidChange)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: .libraryDidChange)) { note in
+                if let statuses = note.userInfo?["statuses"] as? Set<Int>, !statuses.contains(1) { return }
+                if let statuses = note.userInfo?["statuses"] as? [Int], !statuses.contains(1) { return }
                 Task { await loadBooks(refresh: true) }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in

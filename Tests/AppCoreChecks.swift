@@ -1,5 +1,7 @@
 import Foundation
 
+enum HardcoverService {}
+
 @main
 struct AppCoreChecks {
     static var failures: [String] = []
@@ -18,11 +20,14 @@ struct AppCoreChecks {
 
     static func main() async throws {
         if CommandLine.arguments.contains("--queries") {
-            let queries = [LibraryAPI.identityQuery, LibraryAPI.pageQuery, LibraryAPI.otherUserPageQuery,
-                           LibraryAPI.currentBookQuery, LibraryAPI.editionsQuery,
+            let queries = [LibraryAPI.identityQuery, LibraryAPI.pageQuery, LibraryAPI.libraryUserQuery, LibraryAPI.otherUserPageQuery,
+                           LibraryAPI.currentBookQuery, LibraryAPI.editionsQuery, LibraryAPI.privacyQuery, LibraryAPI.addMutation,
+                           ReadingRecordAPI.contextQuery, ReadingRecordAPI.insertMutation,
+                           ReadingRecordAPI.updateMutation, LibraryAPI.updateMutation,
                            BookSearchAPI.query, BookSearchAPI.hydrateQuery, BookSearchAPI.usersQuery, BookSearchAPI.statusQuery,
                            CommunityQueries.upcomingBooks, CommunityQueries.upcomingEditions, CommunityQueries.history,
-                           BookDetailQueries.metadata, BookDetailQueries.reviews, BookDetailQueries.reviewLikes, BookDetailQueries.quotes]
+                           BookDetailQueries.metadata, BookDetailQueries.reviews, BookDetailQueries.reviewLikes, BookDetailQueries.quotes,
+                           BookDetailQueries.likeReview, BookDetailQueries.unlikeReview]
             FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: queries))
             return
         }
@@ -47,6 +52,7 @@ struct AppCoreChecks {
 
         await checkDatesAndModels()
         await checkFinishWorkflow()
+        await checkReadingWrites()
         await checkReadingActivity()
         await checkReadingAtlas()
         await checkWantToRead()
@@ -168,6 +174,166 @@ struct AppCoreChecks {
             try require(metrics.currentStreak == 3, "Yesterday's streak should remain active")
             try require(metrics.activeDays == 3, "Multiple updates on one day were counted twice")
             try require(metrics.pagesProgressed == 40, "Progress units were not accumulated")
+        }
+    }
+
+    static func checkReadingWrites() async {
+        func context(open: Bool, finished: Bool = false) -> AppCoreMockProtocol.Reply {
+            let item: [String: Any] = ["id": 8, "edition_id": 25,
+                "ongoing": open ? [["id": 4, "started_at": "2025-02-20"]] : [],
+                "completed": finished ? [["id": 7]] : []]
+            return .init(["data": ["me": [["user_books": [item]]]]])
+        }
+        await run("Edition change leaves a completed reading history untouched") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { record in
+                if record.query == ReadingRecordAPI.contextQuery { return context(open: false, finished: true) }
+                return .init(["data": ["update_user_book": ["user_book": ["id": 8]]]])
+            }
+            try await ReadingRecordAPI.changeEdition(id: 8, edition: 42)
+            let calls = AppCoreMockProtocol.requests
+            try require(calls.map(\.query) == [ReadingRecordAPI.contextQuery, LibraryAPI.updateMutation], "Changed a historical read")
+            try require(calls.last?.variables["object"] as? [String: Int] == ["edition_id": 42], "Overwrote unrelated book fields")
+        }
+        await run("Failed privacy lookup blocks insertion, private setting is preserved") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { _ in .init(["data": ["me": []]]) }
+            let refused = await LibraryAPI.addBook(id: 8, edition: nil, status: 2)
+            try require(!refused && AppCoreMockProtocol.requests.count == 1, "Defaulted to public")
+            AppCoreMockProtocol.reset { record in
+                if record.query == LibraryAPI.privacyQuery { return .init(["data": ["me": [["account_privacy_setting_id": 3]]]]) }
+                return .init(["data": ["insert_user_book": ["user_book": ["id": 42, "status_id": 2, "book_id": 8]]]])
+            }
+            let ok = await LibraryAPI.addBook(id: 8, edition: nil, status: 2)
+            let object = AppCoreMockProtocol.requests.last?.variables["object"] as? [String: Any]
+            try require(ok && object?["privacy_setting_id"] as? Int == 3, "Wrong privacy setting")
+        }
+        await run("Local reading day is independent of the UTC release calendar") {
+            let instant = ISO8601DateFormatter().date(from: "2026-03-31T23:15:00Z")!
+            try require(ReleaseDate.localDay(instant, timeZone: TimeZone(identifier: "Europe/Stockholm")!) == "2026-04-01", "Missed local midnight")
+            try require(ReleaseDate.string(instant) == "2026-03-31", "Changed release dates")
+        }
+        await run("Date edits preserve progress and edition, and allow clearing a finish date") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { _ in .init(["data": ["result": ["user_book_read": ["id": 9]]]]) }
+            try await ReadingRecordAPI.saveDates(id: 8, readID: 9, edition: 25, start: "2025-03-01", end: nil)
+            let fields = AppCoreMockProtocol.requests.first?.variables["object"] as? [String: Any] ?? [:]
+            try require(Set(fields.keys) == ["started_at", "finished_at"] && fields["finished_at"] is NSNull, "Unexpected date fields")
+            try await requireError("reversed dates") {
+                try await ReadingRecordAPI.saveDates(id: 8, readID: 9, edition: 25, start: "2025-03-01", end: "2025-02-20")
+            }
+            try require(AppCoreMockProtocol.requests.count == 1, "Invalid dates were sent")
+            for zone in ["Europe/Stockholm", "America/Los_Angeles", "Pacific/Kiritimati"] {
+                let tz = TimeZone(identifier: zone)!
+                let day = ReleaseDate.localDate("2026-03-29", timeZone: tz)!
+                try require(ReleaseDate.localDay(day, timeZone: tz) == "2026-03-29", "Local day moved in \(zone)")
+            }
+        }
+        await run("Partial read lookup never inserts or changes status") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { _ in .init(["data": ["me": [["user_books": [["id": 8]]]]]]) }
+            try await requireError("partial read") {
+                try await ReadingRecordAPI.progress(id: 8, edition: 25, units: 2, audio: false, actionAt: nil)
+            }
+            var changed = false
+            try await requireError("partial finish") {
+                _ = try await ReadingRecordAPI.finish(id: 8, edition: nil, pages: 10, actionAt: nil) { changed = true; return true }
+            }
+            try require(!changed && AppCoreMockProtocol.requests.allSatisfy { $0.query == ReadingRecordAPI.contextQuery }, "Write after incomplete lookup")
+        }
+        await run("A rejected update never falls back to insert or touch") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { record in
+                if record.query == ReadingRecordAPI.contextQuery { return context(open: true) }
+                return .init(["data": ["result": ["user_book_read": NSNull()]]])
+            }
+            try await requireError("null read") {
+                try await ReadingRecordAPI.progress(id: 8, edition: nil, units: 3, audio: true, actionAt: nil)
+            }
+            let calls = AppCoreMockProtocol.requests
+            try require(calls.map(\.query) == [ReadingRecordAPI.contextQuery, ReadingRecordAPI.updateMutation], "Inserted on failure")
+            let object = calls.last?.variables["object"] as? [String: Any]
+            try require(object?["progress_seconds"] as? Int == 180 && object?["started_at"] as? String == "2025-02-20", "Lost audio conversion or start date")
+        }
+        await run("New progress uses the chosen day, edition and exactly one insert") {
+            AppGroup.useAccount()
+            let date = Date(timeIntervalSince1970: 1_700_000_000)
+            AppCoreMockProtocol.reset { record in
+                if record.query == ReadingRecordAPI.contextQuery { return context(open: false) }
+                return .init(["data": ["result": ["user_book_read": ["id": 9]]]])
+            }
+            try await ReadingRecordAPI.progress(id: 8, edition: nil, units: 30, audio: false, actionAt: date)
+            let calls = AppCoreMockProtocol.requests
+            try require(calls.map(\.query) == [ReadingRecordAPI.contextQuery, ReadingRecordAPI.insertMutation, LibraryAPI.updateMutation], "Wrong mutation sequence")
+            let fields = calls[1].variables["object"] as? [String: Any]
+            try require(fields?["started_at"] as? String == ReleaseDate.localDay(date) && fields?["edition_id"] as? Int == 25, "Incorrect start or edition")
+            try require(fields?["progress_pages"] as? Int == 30 && fields?["action"] as? String == "progress_updated", "Incorrect fields")
+        }
+        await run("New manual start writes one read and never changes the shelf") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { record in
+                if record.query == ReadingRecordAPI.contextQuery { return context(open: false) }
+                return .init(["data": ["result": ["user_book_read": ["id": 22]]]])
+            }
+            let id = try await ReadingRecordAPI.start(id: 8, edition: 25, day: "2025-04-20")
+            try require(id == 22 && AppCoreMockProtocol.requests.map(\.query) == [ReadingRecordAPI.contextQuery, ReadingRecordAPI.insertMutation], "Unnecessary shelf mutations")
+        }
+        await run("Finish writes audio progress and end date in one request, with no intermediate insert") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { record in
+                if record.query == ReadingRecordAPI.contextQuery { return context(open: true) }
+                return .init(["data": ["result": ["user_book_read": ["id": 4]]]])
+            }
+            let result = try await ReadingRecordAPI.finish(id: 8, edition: 25, pages: nil, actionAt: nil,
+                finalUnits: 120, audio: true) { true }
+            let calls = AppCoreMockProtocol.requests
+            try require(result && calls.map(\.query) == [ReadingRecordAPI.contextQuery, ReadingRecordAPI.updateMutation], "Finish wrote multiple reads")
+            let fields = calls.last?.variables["object"] as? [String: Any]
+            try require(fields?["progress_seconds"] as? Int == 7200 && fields?["finished_at"] is String, "Incomplete audio record")
+        }
+        await run("Existing completion retries just the status with one lookup") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { _ in context(open: false, finished: true) }
+            let ok = try await ReadingRecordAPI.finish(id: 8, edition: 25, pages: 90, actionAt: nil) { true }
+            try require(ok && AppCoreMockProtocol.requests.count == 1, "Duplicate finish")
+        }
+        await run("GraphQL progress overflow fails before network I/O") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { _ in .init([:]) }
+            try await requireError("overflow") {
+                try await ReadingRecordAPI.progress(id: 8, edition: nil, units: Int.max, audio: true, actionAt: nil)
+            }
+            try require(AppCoreMockProtocol.requests.isEmpty, "Invalid progress sent")
+        }
+        await run("Account-bound work cannot continue under another login") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { _ in .init([:]) }
+            try await HardcoverWriteScope.$account.withValue(HardcoverConfig.accountIdentifier) {
+                AppGroup.useAccount()
+                try await requireError("changed account", matching: { if case HardcoverNetworkError.accountChanged = $0 { return true }; return false }) {
+                    _ = try await LibraryAPI.request(ReadingRecordAPI.insertMutation)
+                }
+            }
+            try require(AppCoreMockProtocol.requests.isEmpty, "Cross-account request sent")
+        }
+        await run("Review publishing preserves links, private notes and blank paragraphs") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { _ in .init(["data": ["updateResponse": ["userBook": ["id": 8]]]]) }
+            let ok = await HardcoverService.publishReview(userBookId: 8, text: "A\n\nB", hasSpoilers: true)
+            let fields = AppCoreMockProtocol.requests.first?.variables["object"] as? [String: Any] ?? [:]
+            try require(ok && Set(fields.keys) == ["review_slate", "review_has_spoilers", "reviewed_at"], "Review overwrote other fields")
+            try require((fields["review_slate"] as? [[String: Any]])?.count == 3, "Blank paragraph lost")
+        }
+        await run("Review likes use the server count, rejecting null responses") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { record in
+                if record.query == BookDetailQueries.likeReview { return .init(["data": ["result": ["likes_count": 8]]]) }
+                return .init(["data": ["result": NSNull()]])
+            }
+            let count = try await BookDetailQueries.setLiked(true, reviewID: 99)
+            try require(count == 8, "Server count ignored")
+            try await requireError("null unlike") { _ = try await BookDetailQueries.setLiked(false, reviewID: 99) }
+            try require(AppCoreMockProtocol.requests.last?.query == BookDetailQueries.unlikeReview, "Wrong unlike mutation")
         }
     }
 
@@ -839,6 +1005,54 @@ struct AppCoreChecks {
 
     @MainActor
     static func checkStores() async {
+        await run("Undo preserves row order, adjacent removals, pagination and the saved snapshot") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { _ in .init(["data": ["user_books": (1...3).map { libraryRow(id: $0) }]]) }
+            let store = LibraryListStore(status: 2)
+            await store.load()
+            let original = store.books
+            try require(original.count == 3, "Did not load three books")
+            store.stageRemoval(id: original[0].id)
+            store.stageRemoval(id: original[1].id)
+            try require(store.visibleBooks == [original[2]], "Hidden rows still shown")
+            store.cancelRemoval(id: original[0].id)
+            try require(store.visibleBooks == [original[0], original[2]], "Undo changed position")
+            store.cancelRemoval(id: original[1].id)
+            try require(store.visibleBooks == original && !store.hasMore, "Undo lost a row")
+            let updated = original[1].withProgress(100)
+            store.applySnapshot([updated, updated])
+            try require(store.books.map(\.currentPage) == [80, 100, 80], "Snapshot merge lost unrelated rows")
+            try require(LibrarySnapshot.load(status: 2)?.books == original, "UI merge rewrote shared cache")
+        }
+        await run("Malformed search hits hydrate by ID and remove repeated hits") {
+            AppGroup.useAccount()
+            AppCoreMockProtocol.reset { record in
+                if record.query == BookSearchAPI.query {
+                    return .init(["data": ["search": ["ids": [5, 1, 5], "results": [["bad": true]]]]])
+                }
+                return .init(["data": ["books": [["id": 1, "title": "B"], ["id": 5, "title": "A"]]]])
+            }
+            let result = try await BookSearchAPI.search(text: "book", type: .book, page: 1)
+            try require(result.books.compactMap(\.bookId) == [5, 1], "Did not restore ranked unique results")
+        }
+        await run("Book search uses the same lowercase kind as the search screen") {
+            AppGroup.useAccount()
+            await HardcoverHTTP.shared.invalidate()
+            AppCoreMockProtocol.reset { record in
+                if record.query == BookSearchAPI.query {
+                    try require(record.variables["type"] as? String == "book", "Unexpected wire search kind")
+                    return .init(["data": ["search": ["ids": [123], "results": [["id": 123, "title": "Ultravåld", "author_names": ["Tone Schunnesson"]]]]]])
+                }
+                if record.query == BookSearchAPI.usersQuery { return .init(["data": ["users": []]]) }
+                if record.query == LibraryAPI.identityQuery { return .init(["data": ["me": [["id": 42, "username": "fixture"]]]]) }
+                if record.query == BookSearchAPI.statusQuery { return .init(["data": ["user_books": []]]) }
+                throw AppCoreCheckFailure(description: "Unexpected search query")
+            }
+            let store = BookSearchStore()
+            await store.search(.init(text: "Ultravåld", type: .book, account: HardcoverConfig.accountIdentifier), debounce: false)
+            try require(store.completed && store.error == nil && store.books.map(\.title) == ["Ultravåld"], "Book hits were silently treated as user hits")
+            try require(store.users.isEmpty && !AppCoreMockProtocol.requests.contains { $0.query == BookSearchAPI.usersQuery }, "Book search hydrated users")
+        }
         await run("Search older response cannot replace newer query") {
             AppGroup.useAccount()
             await HardcoverHTTP.shared.invalidate()
@@ -853,12 +1067,30 @@ struct AppCoreChecks {
             }
             let store = BookSearchStore()
             let auth = HardcoverConfig.authorizationHeaderValue
-            let first = Task { await store.search(.init(text: "old", type: "Book", account: auth), debounce: false) }
+            let first = Task { await store.search(.init(text: "old", type: .book, account: auth), debounce: false) }
             try await eventually("First search not sent") { AppCoreMockProtocol.requests.count == 1 }
-            await store.search(.init(text: "new", type: "Book", account: auth), debounce: false)
+            await store.search(.init(text: "new", type: .book, account: auth), debounce: false)
             await first.value
             try require(store.books.map(\.title) == ["New"] && store.completed && !store.isLoading, "Old search overwrote new results")
             try require(store.error == nil, "Successful search displayed an error")
+        }
+        await run("User search keeps user decoding and IDs-only hydration") {
+            AppGroup.useAccount()
+            await HardcoverHTTP.shared.invalidate()
+            AppCoreMockProtocol.reset { record in
+                if record.query == BookSearchAPI.query {
+                    try require(record.variables["type"] as? String == "user", "User search sent a book query")
+                    return .init(["data": ["search": ["ids": [7, 3]]]])
+                }
+                if record.query == BookSearchAPI.usersQuery {
+                    return .init(["data": ["users": [["id": 3, "username": "third"], ["id": 7, "username": "seventh"]]]])
+                }
+                throw AppCoreCheckFailure(description: "User search sent an unexpected book/status query")
+            }
+            let store = BookSearchStore()
+            await store.search(.init(text: "reader", type: .user, account: HardcoverConfig.accountIdentifier), debounce: false)
+            try require(store.completed && store.error == nil && store.books.isEmpty && store.users.map(\.id) == [7, 3], "User results lost type or relevance order")
+            try require(AppCoreMockProtocol.requests.count == 2, "User hydration fanned out")
         }
         await run("Clearing query prevents in-flight results from returning") {
             AppGroup.useAccount()
@@ -868,9 +1100,9 @@ struct AppCoreChecks {
             }
             let store = BookSearchStore()
             let auth = HardcoverConfig.authorizationHeaderValue
-            let old = Task { await store.search(.init(text: "old", type: "Book", account: auth), debounce: false) }
+            let old = Task { await store.search(.init(text: "old", type: .book, account: auth), debounce: false) }
             try await eventually("Search not sent") { AppCoreMockProtocol.requests.count == 1 }
-            await store.search(.init(text: "", type: "Book", account: auth), debounce: false)
+            await store.search(.init(text: "", type: .book, account: auth), debounce: false)
             await old.value
             try require(store.books.isEmpty && store.users.isEmpty && !store.completed && !store.isLoading, "Cleared search resurrected old data")
             try require(AppCoreMockProtocol.requests.count == 1, "Clear query sent a request or loaded old statuses")
@@ -880,7 +1112,7 @@ struct AppCoreChecks {
             AppCoreMockProtocol.reset { _ in throw AppCoreCheckFailure(description: "Cancelled debounce hit transport") }
             let store = BookSearchStore()
             let auth = HardcoverConfig.authorizationHeaderValue
-            let task = Task { await store.search(.init(text: "cancel", type: "Book", account: auth)) }
+            let task = Task { await store.search(.init(text: "cancel", type: .book, account: auth)) }
             task.cancel()
             await task.value
             try require(AppCoreMockProtocol.requests.isEmpty && !store.isLoading && store.error == nil, "Cancelled debounce caused API call/error")
@@ -894,9 +1126,9 @@ struct AppCoreChecks {
             }
             let store = BookSearchStore()
             let auth = HardcoverConfig.authorizationHeaderValue
-            await store.search(.init(text: "broken", type: "Book", account: auth), debounce: false)
+            await store.search(.init(text: "broken", type: .book, account: auth), debounce: false)
             try require(store.error != nil && !store.completed && !store.isLoading, "Failed search shown as empty success")
-            await store.search(.init(text: "empty", type: "Book", account: auth), debounce: false)
+            await store.search(.init(text: "empty", type: .book, account: auth), debounce: false)
             try require(store.error == nil && store.completed && store.books.isEmpty && !store.hasMore, "Empty success shown as failure")
         }
         await run("Search IDs-only hydration preserves rank and pagination") {
@@ -909,7 +1141,7 @@ struct AppCoreChecks {
                 }
                 throw AppCoreCheckFailure(description: "Unexpected hydration query")
             }
-            let result = try await BookSearchAPI.search(text: "author: test", type: "Book", page: 1)
+            let result = try await BookSearchAPI.search(text: "author: test", type: .book, page: 1)
             try require(result.books.compactMap(\.bookId) == Array(1...25) && result.hasMore, "Hydration changed search rank or lost hasMore")
             try require(AppCoreMockProtocol.requests.first?.variables["query"] as? String == "test", "Search normalization not applied")
             try require(AppCoreMockProtocol.requests.count == 2, "Hydration fanned out per book")
@@ -924,11 +1156,11 @@ struct AppCoreChecks {
                     return .init(["data": ["user_books": ids.map { ["book_id": $0, "status_id": 1] }]])
                 }
                 let page = record.variables["page"] as? Int ?? 0
-                let ids = page == 1 ? Array(1...25) : [25, 26]
+                let ids = page == 1 ? Array(1...25) : [25, 26, 26]
                 return .init(["data": ["search": ["ids": ids, "results": ids.map { ["id": $0, "title": "Book \($0)", "author_names": []] }]]])
             }
             let store = BookSearchStore()
-            await store.search(.init(text: "pages", type: "Book", account: HardcoverConfig.authorizationHeaderValue), debounce: false)
+            await store.search(.init(text: "pages", type: .book, account: HardcoverConfig.authorizationHeaderValue), debounce: false)
             try require(store.books.count == 25 && store.hasMore && store.statuses.count == 25, "First search page incomplete")
             await store.loadMore()
             try require(store.books.count == 26 && Set(store.books.map(\.id)).count == 26 && !store.hasMore, "Search append lost pagination or duplicated books")

@@ -106,13 +106,11 @@ extension HardcoverService {
     static func extractListsFromHTML(_ html: String) -> [UserList]? {
         // Find data-page attribute
         guard let dataPageRange = html.range(of: "data-page=\"") else {
-            print("❌ Could not find data-page attribute")
             return nil
         }
 
         let startIndex = dataPageRange.upperBound
         guard let endIndex = html[startIndex...].range(of: "\">")?.lowerBound else {
-            print("❌ Could not find end of data-page attribute")
             return nil
         }
 
@@ -121,19 +119,14 @@ extension HardcoverService {
             .replacingOccurrences(of: "&amp;", with: "&")
 
         guard let jsonData = jsonString.data(using: .utf8) else {
-            print("❌ Could not convert JSON string to data")
             return nil
         }
-
-        print("📦 JSON preview: \(String(jsonString.prefix(1000)))")
 
         // Try to decode to see what structure we have
         if let jsonObject = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
            let props = jsonObject["props"] as? [String: Any] {
-            print("📊 Props keys: \(props.keys.joined(separator: ", "))")
 
             if let lists = props["lists"] as? [[String: Any]] {
-                print("📋 Found \(lists.count) lists")
 
                 // Decode lists manually
                 do {
@@ -142,13 +135,11 @@ extension HardcoverService {
                     let userLists = try decoder.decode([UserList].self, from: listsData)
                     return userLists
                 } catch {
-                    print("❌ Failed to decode lists: \(error)")
                     return nil
                 }
             }
         }
 
-        print("⚠️ Could not extract lists from page data")
         return nil
     }
 
@@ -168,13 +159,11 @@ extension HardcoverService {
     static func extractListBooksFromHTML(_ html: String) -> [ListBook]? {
         // Find data-page attribute
         guard let dataPageRange = html.range(of: "data-page=\"") else {
-            print("❌ Could not find data-page attribute")
             return nil
         }
 
         let startIndex = dataPageRange.upperBound
         guard let endIndex = html[startIndex...].range(of: "\">")?.lowerBound else {
-            print("❌ Could not find end of data-page attribute")
             return nil
         }
 
@@ -183,62 +172,42 @@ extension HardcoverService {
             .replacingOccurrences(of: "&amp;", with: "&")
 
         guard let jsonData = jsonString.data(using: .utf8) else {
-            print("❌ Could not convert JSON string to data")
             return nil
         }
 
         // Try to decode to see what structure we have
         if let jsonObject = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
            let props = jsonObject["props"] as? [String: Any] {
-            print("📊 Props keys: \(props.keys.joined(separator: ", "))")
 
-            // Debug letterbooks structure
             if let letterbooks = props["letterbooks"] {
-                print("🔍 letterbooks type: \(type(of: letterbooks))")
                 if let letterbooksDict = letterbooks as? [String: Any] {
-                    print("🔍 letterbooks is dict with keys: \(letterbooksDict.keys.joined(separator: ", "))")
 
                     // Try nested letterbooks.letterbooks array
                     if let nestedLetterbooks = letterbooksDict["letterbooks"] as? [[String: Any]] {
-                        print("📚 Found \(nestedLetterbooks.count) books in letterbooks.letterbooks")
                         return parseBooks(nestedLetterbooks)
                     }
 
                     // Try to get data from pagination structure
                     if let data = letterbooksDict["data"] as? [[String: Any]] {
-                        print("📚 Found \(data.count) books in letterbooks.data")
                         return parseBooks(data)
                     }
                 } else if let letterbooksArray = letterbooks as? [[String: Any]] {
-                    print("📚 Found \(letterbooksArray.count) books in letterbooks array")
                     return parseBooks(letterbooksArray)
                 }
             }
 
             // Try books as fallback
             if let books = props["books"] as? [[String: Any]] {
-                print("📚 Found \(books.count) books in books array")
                 return parseBooks(books)
             }
         }
 
-        print("⚠️ Could not extract books from page data")
         return nil
     }
 
     /// Parse books from array of dictionaries
     private static func parseBooks(_ books: [[String: Any]]) -> [ListBook]? {
         var listBooks: [ListBook] = []
-
-        // Debug first book structure
-        if let firstBook = books.first {
-            print("🔍 First book keys: \(firstBook.keys.joined(separator: ", "))")
-            if let jsonData = try? JSONSerialization.data(withJSONObject: firstBook),
-               let jsonString = String(data: jsonData, encoding: .utf8) {
-                let preview = String(jsonString.prefix(500))
-                print("📖 First book preview: \(preview)")
-            }
-        }
 
         for bookDict in books {
             // Try to get edition data
@@ -311,22 +280,15 @@ extension HardcoverService {
         return lists
     }
 
-
     /// Extract community lists from Inertia.js data-page attribute
     static func extractCommunityListsFromHTML(_ html: String) -> [CommunityList]? {
         // Find data-page attribute
         guard let dataPageRange = html.range(of: "data-page=\"") else {
-            print("❌ Could not find data-page attribute in HTML")
-            // Check if it's an error page
-            if html.contains("Something went wrong") || html.contains("error") {
-                print("[Lists] HTML appears to be an error page")
-            }
             return nil
         }
 
         let startIndex = dataPageRange.upperBound
         guard let endIndex = html[startIndex...].range(of: "\">")?.lowerBound else {
-            print("❌ Could not find end of data-page attribute")
             return nil
         }
 
@@ -334,38 +296,23 @@ extension HardcoverService {
             .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "&amp;", with: "&")
 
-        print("[Lists] JSON string length: \(jsonString.count)")
-
         guard let jsonData = jsonString.data(using: .utf8) else {
-            print("❌ Could not convert JSON string to data")
             return nil
         }
 
         do {
             guard let json = try JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
-                print("❌ Could not parse root JSON object")
                 return nil
             }
-
-            print("[Lists] JSON keys: \(json.keys.joined(separator: ", "))")
 
             guard let props = json["props"] as? [String: Any] else {
-                print("❌ Could not find 'props' in JSON")
                 return nil
             }
-
-            print("[Lists] Props keys: \(props.keys.joined(separator: ", "))")
 
             guard let listsArray = props["lists"] as? [[String: Any]] else {
-                print("❌ Could not find 'lists' array in props")
                 // Try alternative structures
-                if props["list"] is [String: Any] {
-                    print("[Lists] Found 'list' (singular) instead of 'lists'")
-                }
                 return nil
             }
-
-            print("[Lists] Found \(listsArray.count) lists in JSON")
 
             var communityLists: [CommunityList] = []
 
@@ -464,7 +411,6 @@ extension HardcoverService {
 
             return communityLists
         } catch {
-            print("❌ JSON parsing error: \(error)")
             return nil
         }
     }

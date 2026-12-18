@@ -7,7 +7,13 @@ struct ContentView: View {
     @AppStorage("HardcoverAuthRevision", store: AppGroup.defaults) private var authRevision = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedTab = 0
-    @State private var readingPath: [BookProgress] = []
+    @State private var readingBook: BookProgress?
+    @State private var readingStore: BookDetailStore?
+    @State private var readingColumn: NavigationSplitViewColumn = .sidebar
+    @State private var detailSheet: BookDetailSheetRequest?
+    @State private var detailSheetDismiss: (() -> Void)?
+    @State private var detailSheetIsPresented = false
+    @State private var pendingDetailSheet: BookDetailSheetRequest?
     @State private var showingSettings = false
     @State private var showingSupporterPack = false
     @State private var checkedOnboarding = false
@@ -34,7 +40,7 @@ struct ContentView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             Tab("Reading", systemImage: "book", value: 0) { readingView }
-            Tab("Library", systemImage: "books.vertical", value: 1) { LibraryHubView() }
+            Tab("Library", systemImage: "books.vertical", value: 1) { LibraryHubView().id(authRevision) }
             Tab("Explore", systemImage: "safari", value: 2) { ExplorerView { _ in } }
             Tab("Profile", systemImage: "person.crop.circle.fill", value: 3) { ProfileView() }
             Tab(value: 4, role: .search) { SearchBooksView { _ in } }
@@ -42,7 +48,11 @@ struct ContentView: View {
         .tabViewStyle(.sidebarAdaptable)
         .safeAreaInset(edge: .top, spacing: 0) { OfflineQueueBanner() }
         .task(id: authRevision) {
-            readingPath = []
+            readingBook = nil
+            readingStore = nil
+            readingColumn = .sidebar
+            pendingDetailSheet = nil
+            detailSheet = nil
             progressBook = nil
             finishBook = nil
             sessionBook = nil
@@ -64,7 +74,7 @@ struct ContentView: View {
                 ?? Set(note.userInfo?["statuses"] as? [Int] ?? [1, 2, 3])
             guard statuses.contains(2) else { return }
             if statuses == [2], let snapshot = LibrarySnapshot.load(status: 2), !snapshot.stale {
-                for book in snapshot.books { library.apply(book: book) }
+                library.applySnapshot(snapshot.books)
             } else { Task { await library.load(refresh: true) } }
         }
         .sheet(isPresented: $showingSettings) {
@@ -75,23 +85,23 @@ struct ContentView: View {
                 TipJarView()
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Close") { showingSupporterPack = false }
+                            Button("Close", systemImage: "xmark") { showingSupporterPack = false }
                         }
                     }
             }
         }
         .sheet(item: $progressBook) { book in
-            ReadingProgressEditor(book: book) { updated in library.apply(book: updated) }
+            ReadingProgressEditor(book: book, onSaved: applyReadingUpdate)
         }
         .sheet(item: $finishBook) { book in
             FinishRateReviewSheet(book: book, markFinished: true) { updated in
-                library.remove(id: updated.id)
+                applyReadingUpdate(updated)
                 finishedTitle = updated.title
                 if !reduceMotion { UINotificationFeedbackGenerator().notificationOccurred(.success) }
             }
         }
         .sheet(item: $sessionBook) { book in
-            ReadingSessionView(book: book) { updated in library.apply(book: updated) }
+            ReadingSessionView(book: book, onProgressSaved: applyReadingUpdate)
         }
         .sheet(item: $deadlineBook) { book in
             ReadingDeadlineView(book: book)
@@ -104,9 +114,21 @@ struct ContentView: View {
             NavigationStack {
                 StatsView(highlightGoalID: goalID)
                     .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Close") { showingGoals = false } }
+                        ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { showingGoals = false } }
                     }
             }
+        }
+        .sheet(item: $detailSheet, onDismiss: {
+            detailSheetIsPresented = false
+            let dismissed = detailSheetDismiss
+            detailSheetDismiss = nil
+            dismissed?()
+            if let next = pendingDetailSheet {
+                pendingDetailSheet = nil
+                presentDetailSheet(next)
+            }
+        }) { request in
+            request.content
         }
         .confirmationDialog("Remove book?", isPresented: Binding(get: { removeBook != nil }, set: { if !$0 { removeBook = nil } }), titleVisibility: .visible) {
             if let book = removeBook {
@@ -121,7 +143,7 @@ struct ContentView: View {
     }
 
     private var readingView: some View {
-        NavigationStack(path: $readingPath) {
+        NavigationSplitView(preferredCompactColumn: $readingColumn) {
             List {
                 if (showReadingStreak && activity.metrics.currentStreak > 0) || activity.activeSession != nil {
                     Section {
@@ -181,7 +203,7 @@ struct ContentView: View {
                             book: book, deadline: activity.deadline(for: book.bookId)),
                         isWorking: workingBookID == book.id,
                         actionIcon: "slider.horizontal.3", actionLabel: "Update progress",
-                        onAction: { progressBook = book }, onOpen: { readingPath.append(book) })
+                        onAction: { progressBook = book }, onOpen: { openReadingBook(book) })
                         .contextMenu {
                             Button("Start reading session", systemImage: "timer") { sessionBook = book }
                             Button("Reading deadline", systemImage: "calendar.badge.clock") { deadlineBook = book }
@@ -208,17 +230,59 @@ struct ContentView: View {
             .navigationTitle("Currently Reading")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { showingSettings = true } label: { Image(systemName: "gearshape").frame(width: 44, height: 44) }
-                        .accessibilityLabel("Settings")
+                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
                 }
             }
             .refreshable { await library.load(refresh: true) }
-            .navigationDestination(for: BookProgress.self) { book in
-                BookDetailView(book: book, onLibraryChange: { updated in
-                    if let updated { library.apply(book: updated) }
-                    else { library.remove(id: book.id) }
-                })
+            .navigationSplitViewColumnWidth(min: 260, ideal: 340)
+        } detail: {
+            NavigationStack {
+                if let book = readingBook {
+                    BookDetailView(book: book, detailStore: readingStore,
+                                   presentSheet: presentDetailSheet, onLibraryChange: { updated in
+                        if let updated {
+                            applyReadingUpdate(updated)
+                        } else {
+                            library.remove(id: book.id)
+                            readingBook = nil
+                            readingStore = nil
+                            readingColumn = .sidebar
+                        }
+                    })
+                    .id(book.id)
+                } else {
+                    ContentUnavailableView("Currently Reading", systemImage: "book")
+                }
             }
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    private func openReadingBook(_ book: BookProgress) {
+        if readingStore?.bookID != book.bookId || readingStore == nil {
+            readingStore = BookDetailStore(bookID: book.bookId)
+        }
+        readingBook = book
+        readingColumn = .detail
+    }
+
+    private func applyReadingUpdate(_ updated: BookProgress) {
+        if updated.statusId == 2 { library.apply(book: updated) }
+        else { library.remove(id: updated.id) }
+        if readingBook?.bookId == updated.bookId, updated.bookId != nil {
+            readingBook = updated
+            readingStore?.apply(updated)
+        }
+    }
+
+    private func presentDetailSheet(_ request: BookDetailSheetRequest) {
+        if detailSheetIsPresented {
+            pendingDetailSheet = request
+            detailSheet = nil
+        } else {
+            detailSheetIsPresented = true
+            detailSheetDismiss = request.onDismiss
+            detailSheet = request
         }
     }
 
@@ -236,6 +300,17 @@ struct ContentView: View {
             guard success else { throw BookPersonalActions.Failure.saveFailed }
             guard account == HardcoverConfig.accountIdentifier else { throw HardcoverNetworkError.accountChanged }
             library.remove(id: own.id)
+            if readingBook?.bookId == own.bookId {
+                if remove {
+                    readingBook = nil
+                    readingStore = nil
+                    readingColumn = .sidebar
+                } else {
+                    var updated = own
+                    updated.statusId = 1
+                    applyReadingUpdate(updated)
+                }
+            }
             WidgetSync.libraryChanged(statuses: remove ? [own.statusId ?? 2] : [own.statusId ?? 2, 1])
         } catch { actionError = error.localizedDescription }
     }
@@ -246,6 +321,8 @@ struct ContentView: View {
         func value(_ key: String) -> String? { values.first { $0.name == key }?.value }
         let host = url.host?.lowercased() ?? ""
         progressBook = nil; finishBook = nil; sessionBook = nil; deadlineBook = nil
+        pendingDetailSheet = nil
+        detailSheet = nil
         showingSettings = false; showingSupporterPack = false
         if host == "goals" || url.path.contains("/goals") {
             goalID = value("goalId").flatMap(Int.init)
@@ -267,7 +344,7 @@ struct ContentView: View {
                 author: "", bookId: bookID, originalTitle: "")
             if let editionID = value("editionId").flatMap(Int.init) { book.editionId = editionID }
             selectedTab = 0
-            readingPath = [book]
+            openReadingBook(book)
         }
     }
 }

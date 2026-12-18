@@ -6,9 +6,11 @@ struct BookDetailView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State var book: BookProgress
+    private let incomingBook: BookProgress
     let showFinishAction: Bool
     let allowStandaloneReviewButton: Bool
     let isOwnBook: Bool
+    let presentSheet: ((BookDetailSheetRequest) -> Void)?
     var onLibraryChange: ((BookProgress?) -> Void)?
     var onAddToWantToRead: ((Int?) -> Void)?
     @StateObject private var store: BookDetailStore
@@ -33,16 +35,21 @@ struct BookDetailView: View {
     @State private var showEditionSelection = false
     @State private var completedBook = false
     @State private var showShareCard = false
+    @State private var showClub = false
     @State private var showTags = false
 
     init(book: BookProgress, showFinishAction: Bool = true, allowStandaloneReviewButton: Bool = true,
-         isOwnBook: Bool = true, onLibraryChange: ((BookProgress?) -> Void)? = nil,
+         isOwnBook: Bool = true, detailStore: BookDetailStore? = nil,
+         presentSheet: ((BookDetailSheetRequest) -> Void)? = nil,
+         onLibraryChange: ((BookProgress?) -> Void)? = nil,
          onAddToWantToRead: ((Int?) -> Void)? = nil) {
         _book = State(initialValue: book)
-        _store = StateObject(wrappedValue: BookDetailStore(bookID: book.bookId))
+        incomingBook = book
+        _store = StateObject(wrappedValue: detailStore ?? BookDetailStore(bookID: book.bookId))
         self.showFinishAction = showFinishAction
         self.allowStandaloneReviewButton = allowStandaloneReviewButton
         self.isOwnBook = isOwnBook
+        self.presentSheet = presentSheet
         self.onLibraryChange = onLibraryChange
         self.onAddToWantToRead = onAddToWantToRead
     }
@@ -70,9 +77,12 @@ struct BookDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
+                Menu("More book actions", systemImage: "ellipsis") {
                     Button("Share book card", systemImage: "square.and.arrow.up") { showShareCard = true }
                     if book.bookId != nil {
+                        #if !BOOK_UI_FIXTURE
+                        Button("Book club", systemImage: "shareplay") { showClub = true }
+                        #endif
                         Button("Edit tags", systemImage: "tag") { showTags = true }
                     }
                     if let editionID = store.ownBook?.editionId ?? book.editionId {
@@ -81,13 +91,11 @@ struct BookDetailView: View {
                             Task { await toggleOwned(editionID: editionID) }
                         }.disabled(working)
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("More book actions")
             }
         }
-        .catalogEditing(book: $book) { _ in Task { await store.load(fresh: true) } }
+        .catalogEditing(book: $book, presentSheet: presentSheet) { _ in Task { await store.load(fresh: true) } }
         .task(id: authRevision) {
             activity.reload()
             async let detailLoad: Void = store.load()
@@ -103,11 +111,15 @@ struct BookDetailView: View {
             deadlineBook = nil
             reviewBook = nil
             showQuotes = false
+            showClub = false
             showEditionSelection = false
             pendingStatus = nil
         }
         .onChange(of: store.ownBook) { _, own in
             if isOwnBook, let own { mergeOwnBook(own) }
+        }
+        .onChange(of: incomingBook) { _, updated in
+            if isOwnBook { mergeOwnBook(updated) } else { book = updated }
         }
         .onChange(of: store.metadata) { _, metadata in
             guard let metadata else { return }
@@ -121,56 +133,55 @@ struct BookDetailView: View {
                 book.parsedReleaseDate = ReleaseDate.parse(book.releaseDate)
             }
         }
-        .sheet(item: $progressBook) { own in
+        .detailSheet(item: $progressBook, presenter: presentSheet) { own in
             ReadingProgressEditor(book: own) { updated in
                 store.apply(updated)
                 if isOwnBook { mergeOwnBook(updated) }
                 onLibraryChange?(updated)
             }
         }
-        .sheet(item: $editionBook) { own in
+        .detailSheet(item: $editionBook, presenter: presentSheet) { own in
             EditionSelectionLoader(book: own) { updated in libraryChanged(updated) }
         }
-        .sheet(item: $datesBook, onDismiss: { Task { await store.refreshOwnBook() } }) { own in
+        .detailSheet(item: $datesBook, presenter: presentSheet, onDismiss: { Task { await store.refreshOwnBook() } }) { own in
             if let userBookID = own.userBookId {
                 ReadingDatesView(userBookId: userBookID, editionId: own.editionId)
             }
         }
-        .sheet(item: $sessionBook) { own in
+        .detailSheet(item: $sessionBook, presenter: presentSheet) { own in
             ReadingSessionView(book: own) { updated in libraryChanged(updated) }
         }
-        .sheet(item: $deadlineBook) { own in
+        .detailSheet(item: $deadlineBook, presenter: presentSheet) { own in
             ReadingDeadlineView(book: own)
         }
-        .sheet(item: $reviewBook) { own in
-            FinishRateReviewSheet(book: own, markFinished: finishing) { updated in
-                libraryChanged(updated)
-                if finishing {
-                    completedBook = true
-                    if !reduceMotion { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-                }
-                Task { await store.loadReviews(fresh: true) }
-            }
+        .detailSheet(item: $reviewBook, presenter: presentSheet) { own in
+            reviewSheet(for: own, markFinished: finishing)
         }
-        .sheet(isPresented: $showQuotes, onDismiss: { Task { await store.loadQuotes(fresh: true) } }) {
+        .detailSheet(isPresented: $showQuotes, presenter: presentSheet, onDismiss: { Task { await store.loadQuotes(fresh: true) } }) {
             if let id = book.bookId {
                 BookQuotesView(bookId: id, bookTitle: book.title,
                     editionId: store.ownBook?.editionId ?? book.editionId,
                     totalPages: store.ownBook?.totalPages, highlightQuoteId: highlightQuoteId)
             }
         }
-        .sheet(isPresented: $showEditionSelection, onDismiss: { pendingStatus = nil }) {
+        .detailSheet(isPresented: $showEditionSelection, presenter: presentSheet, onDismiss: { pendingStatus = nil }) {
+            let selectedStatus = pendingStatus
             EditionSelectionSheet(bookTitle: book.title, currentEditionId: nil, editions: editions,
                 onCancel: { pendingStatus = nil }, onSave: { id in
-                    guard let status = pendingStatus else { return }
+                    guard let status = selectedStatus else { return }
                     pendingStatus = nil
                     Task { await changeStatus(status, editionID: id) }
                 })
         }
-        .sheet(isPresented: $showShareCard) {
+        #if !BOOK_UI_FIXTURE
+        .detailSheet(isPresented: $showClub, presenter: presentSheet) {
+            if let id = book.bookId { ClubView(bookID: id, title: book.title) }
+        }
+        #endif
+        .detailSheet(isPresented: $showShareCard, presenter: presentSheet) {
             BookShareView(book: book, metadata: store.metadata)
         }
-        .sheet(isPresented: $showTags) {
+        .detailSheet(isPresented: $showTags, presenter: presentSheet) {
             if let id = book.bookId { BookTagsView(bookID: id) }
         }
         .confirmationDialog("Remove book?", isPresented: $showRemoveConfirmation, titleVisibility: .visible) {
@@ -470,7 +481,7 @@ struct BookDetailView: View {
         defer { working = false }
         let account = HardcoverConfig.accountIdentifier
         do {
-            var own = try await LibraryAPI.ownBook(bookID: bookID, fresh: true)
+            let own = try await LibraryAPI.ownBook(bookID: bookID, fresh: true)
             guard account == HardcoverConfig.accountIdentifier else { throw HardcoverNetworkError.accountChanged }
             if status == 1, let onAddToWantToRead, own == nil { onAddToWantToRead(editionID); return }
             if status == 3 {
@@ -495,8 +506,25 @@ struct BookDetailView: View {
         if let own { store.apply(own) }
         var candidate = own ?? book
         if candidate.editionId == nil { candidate.editionId = editionID }
-        finishing = true
-        reviewBook = candidate
+        if let presentSheet {
+            // An edition picker may have outlived the split column that opened it.
+            presentSheet(BookDetailSheetRequest(
+                content: AnyView(reviewSheet(for: candidate, markFinished: true)), onDismiss: nil))
+        } else {
+            finishing = true
+            reviewBook = candidate
+        }
+    }
+
+    private func reviewSheet(for own: BookProgress, markFinished: Bool) -> some View {
+        FinishRateReviewSheet(book: own, markFinished: markFinished) { updated in
+            libraryChanged(updated)
+            if markFinished {
+                completedBook = true
+                if !reduceMotion { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            }
+            Task { await store.loadReviews(fresh: true) }
+        }
     }
 
     @MainActor private func changeStatusOffline(_ status: Int, editionID: Int?) async {
@@ -586,11 +614,10 @@ private struct EditionSelectionLoader: View {
             .navigationTitle("Change Edition")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button { Task { await save() } } label: {
-                        if saving { ProgressView() } else { Text("Save") }
-                    }.disabled(saving || selectedID == nil || selectedID == book.editionId)
+                    Button(saving ? "Saving..." : "Save", systemImage: "checkmark") { Task { await save() } }
+                        .disabled(saving || selectedID == nil || selectedID == book.editionId)
                 }
             }
             .task { selectedID = book.editionId; await load() }

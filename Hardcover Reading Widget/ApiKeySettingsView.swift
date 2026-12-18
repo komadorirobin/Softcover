@@ -2,10 +2,12 @@ import SwiftUI
 import WidgetKit
 import UniformTypeIdentifiers
 import AuthenticationServices
+import UIKit
 
 struct ApiKeySettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var oauth = HardcoverOAuthCoordinator()
+    @State private var presentationWindow: UIWindow?
     @State private var apiKey: String = ""
     @State private var detectedUsername: String = ""
     @State private var isSaving = false
@@ -34,7 +36,7 @@ struct ApiKeySettingsView: View {
     }
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             Form {
                 if !HardcoverConfig.isSignedIn {
                     Section {
@@ -70,7 +72,7 @@ struct ApiKeySettingsView: View {
                                 .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.borderedProminent)
-                            .disabled(isSaving || oauth.isWorking)
+                            .disabled(isSaving || oauth.isWorking || presentationWindow == nil)
                         }
                         Button("Disconnect", role: .destructive) { showDisconnectConfirmation = true }
                             .disabled(isSaving || oauth.isWorking)
@@ -83,7 +85,7 @@ struct ApiKeySettingsView: View {
                             .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(isSaving || oauth.isWorking)
+                        .disabled(isSaving || oauth.isWorking || presentationWindow == nil)
                         Text("Softcover opens Hardcover so you can approve access. Your password is never shared with Softcover.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -242,9 +244,10 @@ struct ApiKeySettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .background(AuthenticationWindowReader { presentationWindow = $0 })
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }.disabled(isSaving || oauth.isWorking)
+                    Button("Close", systemImage: "xmark") { dismiss() }.disabled(isSaving || oauth.isWorking)
                 }
             }
             .onAppear { loadExistingAndRefreshUsername() }
@@ -268,7 +271,7 @@ struct ApiKeySettingsView: View {
                 Text("Softcover's local account data and widget caches will be cleared.")
             }
             .sheet(isPresented: $showDeveloperProfile) {
-                NavigationView {
+                NavigationStack {
                     UserProfileView(username: "KomadoriRobin")
                 }
             }
@@ -290,11 +293,11 @@ struct ApiKeySettingsView: View {
     }
 
     @MainActor private func connectWithHardcover() {
-        guard !isSaving, !oauth.isWorking else { return }
+        guard !isSaving, !oauth.isWorking, let presentationWindow else { return }
         saveError = nil
         saveTask = Task {
             do {
-                let user = try await oauth.signIn()
+                let user = try await oauth.signIn(presentationAnchor: presentationWindow)
                 detectedUsername = user.username
                 apiKey = ""
                 onSaved?("")
@@ -342,7 +345,6 @@ struct ApiKeySettingsView: View {
                 AppGroup.defaults.set(UUID().uuidString, forKey: "HardcoverAuthRevision")
                 detectedUsername = user.username
                 await HardcoverHTTP.shared.invalidate()
-                LibrarySnapshot.clear()
                 WidgetSync.accountChanged()
                 NotificationCenter.default.post(name: .hardcoverAccountDidChange, object: nil)
                 if let previousOAuth { try? await HardcoverOAuthAPI.revoke(previousOAuth) }

@@ -205,9 +205,9 @@ private struct ReadingSessionEditor: View {
             .navigationTitle("Edit Session")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }.disabled(validationMessage != nil)
+                    Button("Save", systemImage: "checkmark") { save() }.disabled(validationMessage != nil)
                 }
             }
         }

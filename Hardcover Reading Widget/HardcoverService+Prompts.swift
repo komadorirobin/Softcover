@@ -91,7 +91,6 @@ extension HardcoverService {
     /// Fetch answered prompts for the current user with progressive loading
     static func fetchAnsweredPrompts(onPromptLoaded: @escaping @MainActor (PromptAnswer) -> Void) async -> [PromptAnswer] {
         guard let profile = await fetchUserProfile() else {
-            print("❌ Could not fetch user profile")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
         }
@@ -101,7 +100,6 @@ extension HardcoverService {
     /// Fetch answered prompts for the current user (without progressive loading)
     static func fetchAnsweredPrompts() async -> [PromptAnswer] {
         guard let profile = await fetchUserProfile() else {
-            print("❌ Could not fetch user profile")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
         }
@@ -111,13 +109,11 @@ extension HardcoverService {
     /// Fetch answered prompts for a specific user by username with progressive loading
     static func fetchAnsweredPrompts(forUsername username: String, onPromptLoaded: @escaping @MainActor (PromptAnswer) -> Void) async -> [PromptAnswer] {
         guard !HardcoverConfig.apiKey.isEmpty else {
-            print("❌ No API key available")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
         }
         
         guard let url = URL(string: "https://api.hardcover.app/v1/graphql") else {
-            print("❌ Invalid API URL")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
         }
@@ -129,9 +125,9 @@ extension HardcoverService {
         
         // Query prompt_answers with nested user.username filter
         let query = """
-        query {
+        query UserPrompts($username: citext!) {
           prompt_answers(
-            where: {user: {username: {_eq: "\(username)"}}}, 
+            where: {user: {username: {_eq: $username}}},
             order_by: {created_at: desc}
           ) {
             id
@@ -148,10 +144,9 @@ extension HardcoverService {
         }
         """
         
-        let body: [String: Any] = ["query": query]
+        let body: [String: Any] = ["query": query, "variables": ["username": username]]
         
         guard let httpBody = try? JSONSerialization.data(withJSONObject: body) else {
-            print("❌ Failed to serialize request body")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
         }
@@ -159,16 +154,8 @@ extension HardcoverService {
         req.httpBody = httpBody
         
         do {
-            let (data, response) = try await HardcoverHTTP.shared.data(for: req)
-            
-            if let httpResponse = response as? HTTPURLResponse {
-                print("📥 Prompts HTTP Status: \(httpResponse.statusCode)")
-            }
-            
-            if let raw = String(data: data, encoding: .utf8) {
-                print("📥 Prompts Response (first 500 chars): \(raw.prefix(500))")
-            }
-            
+            let (data, _) = try await HardcoverHTTP.shared.data(for: req)
+
             // Parse the response
             let decoder = JSONDecoder()
             
@@ -190,9 +177,7 @@ extension HardcoverService {
                         seenPromptIds.insert(answer.promptId)
                     }
                 }
-                
-                print("✅ Fetched \(uniqueAnswers.count) unique prompt answers for @\(username)")
-                
+
                 // Return prompts immediately without preview books
                 for answer in uniqueAnswers {
                     guard !Task.isCancelled else { return [] }
@@ -230,14 +215,12 @@ extension HardcoverService {
                 
                 return uniqueAnswers
             } else {
-                print("❌ Could not parse GraphQL response")
                 HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
                 return []
             }
             
         } catch {
             HardcoverReadScope.failure?.record(error)
-            print("❌ Error fetching prompts: \(error)")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
         }
@@ -251,13 +234,11 @@ extension HardcoverService {
     /// Fetch answered prompts for a specific user ID (old GraphQL method, kept for current user)
     private static func fetchAnsweredPrompts(forUserId userId: Int, onPromptLoaded: @escaping @MainActor (PromptAnswer) -> Void) async -> [PromptAnswer] {
         guard !HardcoverConfig.apiKey.isEmpty else {
-            print("❌ No API key available")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
         }
         
         guard let url = URL(string: "https://api.hardcover.app/v1/graphql") else {
-            print("❌ Invalid API URL")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
         }
@@ -268,8 +249,8 @@ extension HardcoverService {
         req.setValue(HardcoverConfig.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
         
         let query = """
-        query {
-          prompt_answers(where: {user_id: {_eq: \(userId)}}, order_by: {created_at: desc}) {
+        query PromptAnswers($userId: Int!) {
+          prompt_answers(where: {user_id: {_eq: $userId}}, order_by: {created_at: desc}) {
             id
             created_at
             prompt_id
@@ -284,10 +265,9 @@ extension HardcoverService {
         }
         """
         
-        let body: [String: Any] = ["query": query]
+        let body: [String: Any] = ["query": query, "variables": ["userId": userId]]
         
         guard let httpBody = try? JSONSerialization.data(withJSONObject: body) else {
-            print("❌ Failed to serialize request body")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
         }
@@ -295,16 +275,8 @@ extension HardcoverService {
         req.httpBody = httpBody
         
         do {
-            let (data, response) = try await HardcoverHTTP.shared.data(for: req)
-            
-            if let httpResponse = response as? HTTPURLResponse {
-                print("📥 Prompts HTTP Status: \(httpResponse.statusCode)")
-            }
-            
-            if let raw = String(data: data, encoding: .utf8) {
-                print("📥 Prompts Raw Response: \(raw)")
-            }
-            
+            let (data, _) = try await HardcoverHTTP.shared.data(for: req)
+
             // Parse the response
             let decoder = JSONDecoder()
             
@@ -337,7 +309,6 @@ extension HardcoverService {
                 
                 // Get username for loading books
                 guard let username = await fetchUsername(forUserId: userId) else {
-                    print("✅ Fetched \(uniqueAnswers.count) unique prompt answers (from \(answers.count) total rows) - no username for books")
                     return uniqueAnswers
                 }
                 
@@ -368,17 +339,14 @@ extension HardcoverService {
                     }
                 }
                 
-                print("✅ Fetched \(uniqueAnswers.count) unique prompt answers (from \(answers.count) total rows)")
                 return uniqueAnswers
             }
             
-            print("⚠️ No prompt answers found in response")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
             
         } catch {
             HardcoverReadScope.failure?.record(error)
-            print("❌ Error fetching prompts: \(error)")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
         }
@@ -396,14 +364,14 @@ extension HardcoverService {
         req.setValue(HardcoverConfig.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
         
         let query = """
-        query {
-          users(where: {id: {_eq: \(userId)}}, limit: 1) {
+        query PromptUser($userId: Int!) {
+          users(where: {id: {_eq: $userId}}, limit: 1) {
             username
           }
         }
         """
         
-        let body: [String: Any] = ["query": query]
+        let body: [String: Any] = ["query": query, "variables": ["userId": userId]]
         
         guard let httpBody = try? JSONSerialization.data(withJSONObject: body) else {
             return nil
@@ -422,7 +390,6 @@ extension HardcoverService {
                 return username
             }
         } catch {
-            print("❌ Error fetching username: \(error)")
         }
         
         return nil
@@ -431,13 +398,11 @@ extension HardcoverService {
     /// Fetch a specific user's answer for a specific prompt
     static func fetchPromptAnswers(promptId: Int, userId: Int, username: String, slug: String) async -> [UserPromptAnswer] {
         guard !HardcoverConfig.apiKey.isEmpty else {
-            print("❌ No API key available")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
         }
         
         guard let url = URL(string: "https://hardcover.app/@\(username)/prompts/\(slug)") else {
-            print("❌ Invalid URL")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
         }
@@ -447,21 +412,15 @@ extension HardcoverService {
         req.setValue(HardcoverConfig.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
         
         do {
-            let (data, response) = try await HardcoverHTTP.shared.data(for: req)
-            
-            if let httpResponse = response as? HTTPURLResponse {
-                print("📥 HTML Response Status: \(httpResponse.statusCode)")
-            }
-            
+            let (data, _) = try await HardcoverHTTP.shared.data(for: req)
+
             guard let html = String(data: data, encoding: .utf8) else {
-                print("❌ Could not decode HTML")
                 HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
                 return []
             }
             
             // Extract JSON from data-page attribute
             guard let dataPageStart = html.range(of: "data-page=\"{") else {
-                print("❌ Could not find data-page attribute")
                 HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
                 return []
             }
@@ -492,7 +451,6 @@ extension HardcoverService {
             }
             
             guard let jsonEnd = jsonEnd else {
-                print("❌ Could not find matching closing brace")
                 HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
                 return []
             }
@@ -501,52 +459,32 @@ extension HardcoverService {
                 .replacingOccurrences(of: "&quot;", with: "\"")
                 .replacingOccurrences(of: "&#x27;", with: "'")
                 .replacingOccurrences(of: "&amp;", with: "&")
-            
-            print("📦 Extracted JSON length: \(jsonString.count)")
-            
+
             guard let jsonData = jsonString.data(using: .utf8) else {
-                print("❌ Could not convert to data")
                 HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
                 return []
             }
             
             guard let pageData = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
-                print("❌ Invalid JSON - first 500 chars:")
-                if jsonString.count > 500 {
-                    print(String(jsonString.prefix(500)))
-                } else {
-                    print(jsonString)
-                }
                 HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
                 return []
             }
-            
-            print("📦 Page data keys: \(pageData.keys.joined(separator: ", "))")
-            
+
             guard let props = pageData["props"] as? [String: Any] else {
-                print("❌ No props found")
                 HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
                 return []
             }
-            
-            print("📦 Props keys: \(props.keys.joined(separator: ", "))")
-            
+
             guard let prompt = props["prompt"] as? [String: Any] else {
-                print("❌ No prompt found")
                 HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
                 return []
             }
-            
-            print("📦 Prompt keys: \(prompt.keys.joined(separator: ", "))")
-            
+
             guard let promptBooks = prompt["promptBooks"] as? [[String: Any]] else {
-                print("❌ No promptBooks found")
                 HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
                 return []
             }
-            
-            print("✅ Found \(promptBooks.count) prompt books")
-            
+
             // Parse books
             var books: [PromptBook] = []
             for promptBook in promptBooks {
@@ -584,12 +522,10 @@ extension HardcoverService {
             let user = PromptUser(username: username, image: userImage)
             let answer = UserPromptAnswer(id: promptId, user: user, books: books)
             
-            print("✅ Fetched \(books.count) books from HTML")
             return [answer]
             
         } catch {
             HardcoverReadScope.failure?.record(error)
-            print("❌ Error fetching prompt HTML: \(error)")
             HardcoverReadScope.failure?.record(HardcoverNetworkError.invalidResponse)
             return []
         }

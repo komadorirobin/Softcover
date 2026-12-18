@@ -292,54 +292,60 @@ enum HardcoverOAuthAPI {
 actor HardcoverOAuthSession {
     static let shared = HardcoverOAuthSession()
 
-    func authorize(_ request: URLRequest) async throws -> URLRequest {
-        guard request.url?.host?.lowercased() == "api.hardcover.app",
-              let credentials = try HardcoverOAuthCredentialsStore.load() else { return request }
-        let supplied = request.value(forHTTPHeaderField: "Authorization") ?? ""
-        guard supplied.isEmpty || supplied == credentials.authorizationHeader else { return request }
-        let current = try await validCredentials(credentials)
+    func authorize(_ request: URLRequest, account: String) async throws -> URLRequest {
+        guard request.url?.host?.lowercased() == "api.hardcover.app", account.hasPrefix("oauth:") else { return request }
+        let credentials = try credentials(for: account)
+        let current = credentials.needsRefresh()
+            ? try await refreshWithExclusiveLock(account: account) : credentials
         var authorized = request
         authorized.setValue(current.authorizationHeader, forHTTPHeaderField: "Authorization")
         return authorized
     }
 
-    func replacementAuthorization(afterUnauthorized authorization: String) async throws -> String? {
-        guard let current = try HardcoverOAuthCredentialsStore.load() else { return nil }
-        if current.authorizationHeader != authorization { return current.authorizationHeader }
-        return try await refreshWithExclusiveLock(force: true, expectedAuthorization: authorization).authorizationHeader
+    private func credentials(for account: String) throws -> HardcoverOAuthCredentials {
+        guard let current = try HardcoverOAuthCredentialsStore.load(),
+              "oauth:\(current.sessionID)" == account else { throw HardcoverNetworkError.accountChanged }
+        return current
     }
 
-    private func validCredentials(_ credentials: HardcoverOAuthCredentials) async throws -> HardcoverOAuthCredentials {
-        guard credentials.needsRefresh() else { return credentials }
-        return try await refreshWithExclusiveLock(force: false)
+    func replacementAuthorization(afterUnauthorized authorization: String, account: String) async throws -> String? {
+        guard account.hasPrefix("oauth:") else { return nil }
+        return try await refreshWithExclusiveLock(account: account, expectedAuthorization: authorization).authorizationHeader
     }
 
-    private func refreshWithExclusiveLock(force: Bool, expectedAuthorization: String? = nil) async throws -> HardcoverOAuthCredentials {
+    private func refreshWithExclusiveLock(account: String, expectedAuthorization: String? = nil) async throws -> HardcoverOAuthCredentials {
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.identifier) else {
             throw HardcoverOAuthError.reauthorizationRequired
         }
         let lockURL = container.appendingPathComponent("hardcover-oauth-refresh.lock")
         let descriptor = open(lockURL.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
-        guard descriptor >= 0, flock(descriptor, LOCK_EX) == 0 else {
-            if descriptor >= 0 { close(descriptor) }
-            throw HardcoverOAuthError.reauthorizationRequired
+        guard descriptor >= 0 else { throw HardcoverOAuthError.reauthorizationRequired }
+        defer { close(descriptor) }
+        // Actors are reentrant. A blocking flock here could prevent the lock
+        // holder from resuming after its network request, even in this process.
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR else { throw HardcoverOAuthError.reauthorizationRequired }
+            try await Task.sleep(for: .milliseconds(50))
         }
-        defer {
-            flock(descriptor, LOCK_UN)
-            close(descriptor)
-        }
-
-        guard let latest = try HardcoverOAuthCredentialsStore.load() else { throw HardcoverOAuthError.noCredentials }
-        if let expectedAuthorization, latest.authorizationHeader != expectedAuthorization { return latest }
-        if !force, !latest.needsRefresh() { return latest }
+        defer { flock(descriptor, LOCK_UN) }
+        try Task.checkCancellation()
+        let latest = try credentials(for: account)
+        if let expectedAuthorization {
+            if latest.authorizationHeader != expectedAuthorization { return latest }
+        } else if !latest.needsRefresh() { return latest }
         do {
             // Refresh tokens rotate. This call is deliberately never retried: an
             // ambiguous timeout could otherwise replay the old token and revoke
             // the entire token family.
-            let refreshed = try await HardcoverOAuthAPI.refresh(latest)
+            // Once sent, finish rotation even if the initiating view disappears.
+            let refreshed = try await Task { try await HardcoverOAuthAPI.refresh(latest) }.value
+            _ = try credentials(for: account)
             try HardcoverOAuthCredentialsStore.save(refreshed)
             return refreshed
         } catch {
+            guard (try? credentials(for: account))?.refreshToken == latest.refreshToken else {
+                throw HardcoverNetworkError.accountChanged
+            }
             try? HardcoverOAuthCredentialsStore.delete()
             AppGroup.defaults.set(UUID().uuidString, forKey: "HardcoverAuthRevision")
             throw HardcoverOAuthError.reauthorizationRequired

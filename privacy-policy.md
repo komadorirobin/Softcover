@@ -1,6 +1,6 @@
 # Privacy Policy for Softcover
 
-**Last Updated: October 22, 2026**
+**Last Updated: December 12, 2026**
 
 ## Overview
 
@@ -27,22 +27,27 @@ We do not collect, store, or transmit any of the following:
 
 ### API Communication
 - The App uses your OAuth access token or legacy API key to communicate directly with Hardcover's API (api.hardcover.app)
-- All reading data (books, progress, lists, etc.) is retrieved from and stored on Hardcover's servers
-- We act solely as a client interface to Hardcover's service
+- Books, lists, progress and saved quotes are synced with Hardcover. The app sends ISBNs to Hardcover to find matching editions. Scanning alone does not add a book to your account.
 
 ### Local Storage
 - Book cover images are temporarily cached on your device for performance
 - User preferences (sort orders, settings) are stored locally using iOS UserDefaults
 - Widget data is stored in a shared App Group for widget functionality
+- Reading sessions and activity history used for pace estimates and reading insights are stored on your device
+- Text recognition runs on your device. Softcover does not upload page images for quote recognition. Saving a quote sends the text, book information and any page number to Hardcover under your account settings
+- Softcover Wrapped uses your reading history and local activity. Sharing a card sends the displayed information, including a quote if you chose one, to the destination you select
 
 ## Third-Party Services
 
 ### Hardcover.app
-The App communicates exclusively with Hardcover.app's API. Please review Hardcover's privacy policy at [hardcover.app](https://hardcover.app) for information about how they handle your data.
+The App connects to Hardcover for book and account information. Please review Hardcover's privacy policy at [hardcover.app](https://hardcover.app) for information about how they handle your data.
+
+### SharePlay
+Starting a book club shares the book title and identifier with participants through Apple SharePlay. Messages you send include a spoiler threshold. Each participant’s device decides which messages to display. Spoiler hiding does not restrict access to the underlying message. Softcover keeps up to 200 posts in memory during the session and clears them locally when you leave. Other participants may retain copies.
 
 ## Data Retention
 
-- All data is stored locally on your device or on Hardcover's servers
+- Shared exports and copies kept by other participants follow the retention practices of the people and services you share them with
 - Disconnecting Hardcover revokes the OAuth refresh token when possible and removes local credentials
 - Disconnecting before deletion removes Keychain credentials; iOS may otherwise retain Keychain items for a later reinstall
 - Deleting the App removes its caches and ordinary local app data
@@ -67,7 +72,7 @@ We may update this Privacy Policy from time to time. Changes will be posted on t
 
 - OAuth tokens and legacy API keys are stored using iOS Keychain
 - All communication with Hardcover uses HTTPS encryption
-- No data is shared with third parties other than Hardcover
+- Sharing exports and participating in a SharePlay discussion are optional
 
 ## International Users
 

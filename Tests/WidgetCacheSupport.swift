@@ -33,22 +33,6 @@ enum HardcoverService {
         let releaseDate: Date
         let coverImageData: Data?
     }
-    struct ReadingJournalQuote: Codable, Sendable {
-        let id: Int
-        let entry: String
-        let bookId: Int
-        let createdAt: String
-        let book: QuoteBook
-        enum CodingKeys: String, CodingKey { case id, entry, bookId = "book_id", createdAt = "created_at", book }
-        struct QuoteBook: Codable, Sendable {
-            let title: String
-            let contributions: [Contribution]
-            struct Contribution: Codable, Sendable {
-                let author: Author?
-                struct Author: Codable, Sendable { let name: String }
-            }
-        }
-    }
     static func fetchCurrentlyReading(forWidget: Bool) async -> [BookProgress] {
         LibrarySnapshot.load(status: 2)?.books ?? []
     }
@@ -64,7 +48,7 @@ enum LibraryAPI {
     struct User: Sendable { let id: Int }
     static func identity() async throws -> User { User(id: 1) }
     static func request(_ query: String, variables: [String: Any]) async throws -> Data {
-        Data(#"{"data":{"reading_journals":[]}}"#.utf8)
+        try await WidgetBackend.shared.quotes()
     }
     static func makeBook(_ row: BookProgress) -> BookProgress? { row }
 }
@@ -78,6 +62,21 @@ actor WidgetBackend {
     private var fail = false
     private var values = [ReadingGoal(id: 1)]
     private var delay: UInt64 = 0
+    private var quoteData = Data(#"{"data":{"reading_journals":[]}}"#.utf8)
+    private var quoteCalls = 0
+    private var quoteFailure = false
+    private var quoteDelay: UInt64 = 0
+    func configureQuotes(_ data: Data, fail: Bool = false, delay: UInt64 = 0) {
+        quoteData = data; quoteFailure = fail; quoteDelay = delay; quoteCalls = 0
+    }
+    func quotesCount() -> Int { quoteCalls }
+    func quotes() async throws -> Data {
+        quoteCalls += 1
+        let result = quoteData, failed = quoteFailure
+        if quoteDelay > 0 { try await Task.sleep(nanoseconds: quoteDelay) }
+        if failed { throw HardcoverNetworkError.server(503) }
+        return result
+    }
     func configure(fail: Bool = false, values: [ReadingGoal] = [ReadingGoal(id: 1)], delay: UInt64 = 0) {
         self.fail = fail; self.values = values; self.delay = delay; calls = 0
     }

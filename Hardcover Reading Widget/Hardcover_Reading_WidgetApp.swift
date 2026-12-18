@@ -28,6 +28,7 @@ struct Hardcover_Reading_WidgetApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .modifier(ClubBanner())
                 .preferredColorScheme(preferredScheme)
                 .tint(accent)
         }

@@ -47,12 +47,10 @@ extension HardcoverService {
     /// Fetch any user's profile by username
     static func fetchUserProfile(username: String?) async -> UserProfile? {
         guard !HardcoverConfig.apiKey.isEmpty else {
-            print("❌ No API key available")
             return nil
         }
         
         guard let url = URL(string: "https://api.hardcover.app/v1/graphql") else {
-            print("❌ Invalid API URL")
             return nil
         }
         
@@ -63,10 +61,10 @@ extension HardcoverService {
         
         // GraphQL query to fetch user profile with bio and image
         let query: String
-        if let username = username {
+        if username != nil {
             query = """
-            {
-              users(where: {username: {_eq: "\(username)"}}, limit: 1) {
+            query UserProfile($username: citext!) {
+              users(where: {username: {_eq: $username}}, limit: 1) {
                 id
                 username
                 bio
@@ -93,27 +91,18 @@ extension HardcoverService {
             """
         }
         
-        let body: [String: Any] = ["query": query]
+        var body: [String: Any] = ["query": query]
+        if let username { body["variables"] = ["username": username] }
         
         guard let httpBody = try? JSONSerialization.data(withJSONObject: body) else {
-            print("❌ Failed to serialize request body")
             return nil
         }
         
         req.httpBody = httpBody
         
         do {
-            let (data, response) = try await HardcoverHTTP.shared.data(for: req)
-            
-            if let httpResponse = response as? HTTPURLResponse {
-                print("📡 Profile API response status: \(httpResponse.statusCode)")
-            }
-            
-            // Debug: print raw response
-            if let jsonString = String(data: data, encoding: .utf8) {
-                print("📦 Profile API response: \(jsonString)")
-            }
-            
+            let (data, _) = try await HardcoverHTTP.shared.data(for: req)
+
             let decoder = JSONDecoder()
             
             if username != nil {
@@ -121,15 +110,12 @@ extension HardcoverService {
                 let result = try decoder.decode(GraphQLUsersProfileResponse.self, from: data)
                 
                 if let errors = result.errors, !errors.isEmpty {
-                    print("❌ GraphQL errors: \(errors.map { $0.message }.joined(separator: ", "))")
                     return nil
                 }
                 
                 if let profile = result.data?.users?.first {
-                    print("✅ Fetched profile for @\(profile.username)")
                     return profile
                 } else {
-                    print("⚠️ No profile data in response")
                     return nil
                 }
             } else {
@@ -137,27 +123,22 @@ extension HardcoverService {
                 let result = try decoder.decode(GraphQLProfileResponse.self, from: data)
                 
                 if let errors = result.errors, !errors.isEmpty {
-                    print("❌ GraphQL errors: \(errors.map { $0.message }.joined(separator: ", "))")
                     return nil
                 }
                 
                 if let profile = result.data?.me?.first {
-                    print("✅ Fetched profile for @\(profile.username)")
                     
                     // Save username to AppGroup defaults for use by Friends and other features
                     let normalized = HardcoverConfig.normalizeUsername(profile.username)
                     AppGroup.defaults.set(normalized, forKey: "HardcoverUsername")
-                    print("💾 Saved username to defaults: @\(normalized)")
                     
                     return profile
                 } else {
-                    print("⚠️ No profile data in response")
                     return nil
                 }
             }
             
         } catch {
-            print("❌ Failed to fetch user profile: \(error)")
             return nil
         }
     }

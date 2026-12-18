@@ -9,7 +9,7 @@ struct SearchResultDetailSheet: View {
         NavigationStack {
             BookDetailView(book: book, onLibraryChange: { _ in onAddComplete(true) })
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } }
                 }
         }
     }

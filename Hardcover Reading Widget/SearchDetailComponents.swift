@@ -318,7 +318,8 @@ struct SearchReviewRow: View {
     
     @State private var likesCount: Int
     @State private var userHasLiked: Bool
-    @State private var isLiking: Bool = false
+    @State private var isLiking = false
+    @State private var likeError: String?
     
     init(review: HardcoverService.PublicReview) {
         self.review = review
@@ -353,16 +354,9 @@ struct SearchReviewRow: View {
             }
             
             if let r = review.rating {
-                // Star rating display
-                HStack(spacing: 2) {
-                    ForEach(1...5, id: \.self) { star in
-                        Image(systemName: Double(star) <= r ? "star.fill" : "star")
-                            .foregroundColor(.yellow)
-                            .font(.caption)
-                    }
-                }
+                ReadOnlyStars(rating: r).font(.caption)
             }
-            
+
             if let text = review.text, !text.isEmpty {
                 Text(text.decodedHTMLEntities)
                     .font(.body)
@@ -396,10 +390,23 @@ struct SearchReviewRow: View {
             RoundedRectangle(cornerRadius: 10)
                 .fill(Color(UIColor.secondarySystemBackground))
         )
+        .alert("Action failed", isPresented: Binding(get: { likeError != nil }, set: { if !$0 { likeError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(likeError ?? "") }
+        .onChange(of: review.likesCount) { _, value in if !isLiking { likesCount = value } }
+        .onChange(of: review.userHasLiked) { _, value in if !isLiking { userHasLiked = value } }
     }
-    
-    private func toggleLike() async {
-        // TODO: hook up to your like/unlike implementation (see other files for reference)
+
+    @MainActor private func toggleLike() async {
+        guard !isLiking else { return }
+        isLiking = true
+        defer { isLiking = false }
+        let liked = !userHasLiked
+        do {
+            likesCount = try await BookDetailQueries.setLiked(liked, reviewID: review.id)
+            userHasLiked = liked
+        } catch is CancellationError { }
+        catch { likeError = error.localizedDescription }
     }
 }
 

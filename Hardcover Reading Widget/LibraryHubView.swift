@@ -6,12 +6,12 @@ struct LibraryShelf: Codable, Hashable, Identifiable {
     let icon: String
 
     static let defaults: [LibraryShelf] = [
-        .init(id: 1, title: "Want to Read", icon: "bookmark"),
-        .init(id: 2, title: "Reading", icon: "book"),
-        .init(id: 4, title: "Paused", icon: "pause.circle"),
-        .init(id: 3, title: "Read", icon: "checkmark.circle"),
-        .init(id: 5, title: "Did Not Finish", icon: "xmark.circle"),
-        .init(id: 99, title: "Owned", icon: "books.vertical.fill")
+        .init(id: 1, title: String(localized: "Want to Read"), icon: "bookmark"),
+        .init(id: 2, title: String(localized: "Reading"), icon: "book"),
+        .init(id: 4, title: String(localized: "Paused"), icon: "pause.circle"),
+        .init(id: 3, title: String(localized: "Read"), icon: "checkmark.circle"),
+        .init(id: 5, title: String(localized: "Did Not Finish"), icon: "xmark.circle"),
+        .init(id: 99, title: String(localized: "Owned"), icon: "books.vertical.fill")
     ]
 }
 
@@ -21,7 +21,8 @@ enum LibraryShelfPreferences {
         guard let data = AppGroup.defaults.data(forKey: key),
               let ids = try? JSONDecoder().decode([Int].self, from: data) else { return LibraryShelf.defaults }
         let map = Dictionary(uniqueKeysWithValues: LibraryShelf.defaults.map { ($0.id, $0) })
-        var chosen = ids.compactMap { map[$0] }
+        var seen = Set<Int>()
+        var chosen = ids.filter { seen.insert($0).inserted }.compactMap { map[$0] }
         if !AppGroup.defaults.bool(forKey: "LibraryShelfOwnedMigration"), let owned = map[99], !chosen.contains(owned) {
             chosen.append(owned)
             AppGroup.defaults.set(true, forKey: "LibraryShelfOwnedMigration")
@@ -46,17 +47,23 @@ struct LibraryHubView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(shelves) { shelf in
-                            Button { selected = shelf.id } label: {
-                                Label(shelf.title, systemImage: shelf.icon)
-                                    .font(.subheadline.weight(selected == shelf.id ? .semibold : .regular))
-                                    .padding(.horizontal, 12).padding(.vertical, 8)
-                                    .background(selected == shelf.id ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.08), in: Capsule())
-                            }.buttonStyle(.plain)
-                        }
-                    }.padding(.horizontal).padding(.vertical, 8)
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(shelves) { shelf in
+                                Button { selected = shelf.id } label: {
+                                    Label(shelf.title, systemImage: shelf.icon)
+                                        .font(.subheadline.weight(selected == shelf.id ? .semibold : .regular))
+                                        .padding(.horizontal, 12).padding(.vertical, 8)
+                                        .background(selected == shelf.id ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.08), in: Capsule())
+                                }.buttonStyle(.plain).id(shelf.id)
+                            }
+                        }.padding(.horizontal).padding(.vertical, 8)
+                    }
+                    .clipped()
+                    .onChange(of: selected) { _, id in
+                        withAnimation { reader.scrollTo(id, anchor: .center) }
+                    }
                 }
                 if swipeEnabled {
                     TabView(selection: $selected) {
@@ -65,7 +72,7 @@ struct LibraryHubView: View {
                         }
                     }.tabViewStyle(.page(indexDisplayMode: .never))
                 } else if let shelf = shelves.first(where: { $0.id == selected }) {
-                    if shelf.id == 99 { OwnedShelfPage() } else { LibraryShelfPage(shelf: shelf) }
+                    if shelf.id == 99 { OwnedShelfPage() } else { LibraryShelfPage(shelf: shelf).id(shelf.id) }
                 }
             }
             .navigationTitle(shelves.first(where: { $0.id == selected })?.title ?? "Library")
@@ -98,16 +105,25 @@ private struct LibraryShelfPage: View {
     }
 
     var body: some View {
+        let visibleBooks = store.visibleBooks
         List {
+            #if !BOOK_UI_FIXTURE
+            if shelf.id == 1 && !visibleBooks.isEmpty {
+                NavigationLink { NextBookView() } label: {
+                    Label("What should I read next?", systemImage: "sparkles")
+                        .foregroundStyle(.tint).font(.subheadline.weight(.semibold))
+                }
+            }
+            #endif
             if let error = store.error { InlineLoadError(message: error) { Task { await store.load(refresh: true) } } }
             if store.isLoading && store.books.isEmpty { ProgressView("Loading \(shelf.title.lowercased())…").frame(maxWidth: .infinity, minHeight: 140) }
-            if !store.isLoading && store.books.isEmpty && store.error == nil {
+            if !store.isLoading && visibleBooks.isEmpty && store.error == nil {
                 ContentUnavailableView("No books", systemImage: shelf.icon, description: Text("This shelf is empty."))
             }
-            ForEach(store.books) { book in
+            ForEach(visibleBooks) { book in
                 BookRow(book: book, isWorking: workingID == book.id, onOpen: { selectedBook = book })
                 .contextMenu {
-                    ForEach(LibraryShelf.defaults.filter { $0.id != shelf.id }) { destination in
+                    ForEach(LibraryShelf.defaults.filter { $0.id != shelf.id && $0.id != 99 }) { destination in
                         Button(destination.title, systemImage: destination.icon) { Task { await move(book, to: destination.id) } }
                     }
                     Button("Remove from library", systemImage: "trash", role: .destructive) { stageRemoval(book) }
@@ -124,11 +140,21 @@ private struct LibraryShelfPage: View {
         .listStyle(.plain)
         .refreshable { await store.load(refresh: true) }
         .task { await store.load() }
+        .onReceive(NotificationCenter.default.publisher(for: .libraryDidChange)) { note in
+            let statuses = note.userInfo?["statuses"] as? Set<Int>
+                ?? Set(note.userInfo?["statuses"] as? [Int] ?? [1, 2, 3, 4, 5])
+            guard statuses.contains(shelf.id), !OfflineWriteQueue.shared.isOffline else { return }
+            if statuses == [2], let snapshot = LibrarySnapshot.load(status: 2), !snapshot.stale {
+                store.applySnapshot(snapshot.books)
+            } else {
+                Task { await store.load(refresh: true) }
+            }
+        }
         .navigationDestination(item: $selectedBook) { book in
-            BookDetailView(book: book) { updated in
+            BookDetailView(book: book, onLibraryChange: { updated in
                 if let updated, updated.statusId == shelf.id { store.apply(book: updated) }
                 else { store.remove(id: book.id) }
-            }
+            })
         }
         .safeAreaInset(edge: .bottom) {
             if let pendingRemoval {
@@ -156,7 +182,10 @@ private struct LibraryShelfPage: View {
     }
 
     private func stageRemoval(_ book: BookProgress) {
-        commitRemovalNow(); pendingRemoval = book; store.remove(id: book.id)
+        guard store.belongsToCurrentAccount else { return }
+        commitRemovalNow()
+        pendingRemoval = book
+        store.stageRemoval(id: book.id)
         removalTask = Task {
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }
@@ -165,17 +194,21 @@ private struct LibraryShelfPage: View {
     }
     private func undoRemoval() {
         removalTask?.cancel(); removalTask = nil
-        if let book = pendingRemoval { store.apply(book: book) }
+        if let book = pendingRemoval { store.cancelRemoval(id: book.id) }
         pendingRemoval = nil
     }
     private func commitRemovalNow() {
         removalTask?.cancel(); removalTask = nil
         guard let book = pendingRemoval else { return }; pendingRemoval = nil
         Task {
+            guard store.belongsToCurrentAccount else { return }
             guard let id = book.userBookId, await OfflineWriteQueue.shared.perform(.delete(userBookID: id)) else {
-                await MainActor.run { store.apply(book: book); error = "The book could not be removed." }
+                store.cancelRemoval(id: book.id)
+                error = String(localized: "The book could not be removed.")
                 return
             }
+            guard store.belongsToCurrentAccount else { return }
+            store.remove(id: book.id)
             WidgetSync.libraryChanged(statuses: [shelf.id])
         }
     }
@@ -208,8 +241,8 @@ struct LibraryShelfSettingsView: View {
             .navigationTitle("Library Shelves")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { LibraryShelfPreferences.save(shelves); dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { LibraryShelfPreferences.save(shelves); dismiss() } }
             }
         }
     }

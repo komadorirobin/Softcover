@@ -127,6 +127,7 @@ struct UserBookRead: Codable {
 
 struct UserBookBook: Codable {
     let id: Int?
+    var pages: Int? = nil
     let title: String
     let contributions: [BookContribution]?
     let image: BookImage?
@@ -135,7 +136,7 @@ struct UserBookBook: Codable {
     let releaseDate: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, image, editions, rating
+        case id, title, image, editions, rating, pages
         case releaseDate = "release_date"
         case contributions = "cached_contributors"
     }
@@ -191,10 +192,7 @@ struct Edition: Codable, Identifiable {
     }
 
     var isAudiobook: Bool {
-        if readingFormat?.format != nil {
-            return HardcoverReadingFormat.isAudiobook(readingFormat?.format)
-        }
-        return (audioSeconds ?? 0) > 0
+        HardcoverReadingFormat.isAudiobook(readingFormat?.format, audioSeconds: audioSeconds)
     }
 
     var totalMinutes: Int {

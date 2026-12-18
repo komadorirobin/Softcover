@@ -87,14 +87,13 @@ struct FinishRateReviewSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
+                    Button("Cancel", systemImage: "xmark") {
                         if dirty { confirmDiscard = true } else { dismiss() }
                     }.disabled(working)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button { Task { await save(includeReview: true) } } label: {
-                        if working { ProgressView() }
-                        else { Text(markFinished ? LocalizedStringKey("Finish") : LocalizedStringKey("Save")) }
+                    Button(markFinished ? "Finish" : "Save", systemImage: "checkmark") {
+                        Task { await save(includeReview: true) }
                     }.disabled(working || (!markFinished && !dirty))
                 }
             }

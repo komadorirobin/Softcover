@@ -38,6 +38,18 @@ enum HardcoverReadScope {
     }
 }
 
+// One logical operation may read, write and then update related records.
+// A later step must never use credentials from a newly signed-in account.
+enum HardcoverWriteScope {
+    @TaskLocal static var account: String?
+
+    static func check() throws {
+        if let account, account != HardcoverConfig.accountIdentifier {
+            throw HardcoverNetworkError.accountChanged
+        }
+    }
+}
+
 actor HardcoverRequestScheduler {
     static let shared = HardcoverRequestScheduler()
     struct Bucket {
@@ -213,10 +225,15 @@ actor HardcoverHTTP {
         request.timeoutInterval = min(request.timeoutInterval, 35)
         request.setValue("Softcover/iOS", forHTTPHeaderField: "User-Agent")
         let isGraphQL = request.url?.host == "api.hardcover.app"
+        try HardcoverWriteScope.check()
         #if !SOFTCOVER_CORE_TESTS
-        let managesOAuth = isGraphQL && HardcoverConfig.usesOAuth
+        let expectedAccount = HardcoverConfig.accountIdentifier
+        let managesOAuth = isGraphQL && expectedAccount.hasPrefix("oauth:")
             && request.value(forHTTPHeaderField: "Authorization") == HardcoverConfig.authorizationHeaderValue
-        if managesOAuth { request = try await HardcoverOAuthSession.shared.authorize(request) }
+        if managesOAuth {
+            request = try await HardcoverOAuthSession.shared.authorize(request, account: expectedAccount)
+            guard expectedAccount == HardcoverConfig.accountIdentifier else { throw HardcoverNetworkError.accountChanged }
+        }
         #else
         let managesOAuth = false
         #endif
@@ -244,6 +261,10 @@ actor HardcoverHTTP {
             let scheduler = self.scheduler
             entry = Pending(id: UUID(), account: account, task: Task {
                 if isGraphQL { try await scheduler.acquire(authorization: accountIdentity, cost: cost) }
+                try HardcoverWriteScope.check()
+                #if !SOFTCOVER_CORE_TESTS
+                if managesOAuth && expectedAccount != HardcoverConfig.accountIdentifier { throw HardcoverNetworkError.accountChanged }
+                #endif
                 var activeRequest = request
                 var (data, response) = try await session.data(for: activeRequest)
                 guard var http = response as? HTTPURLResponse else { throw HardcoverNetworkError.invalidResponse }
@@ -251,8 +272,9 @@ actor HardcoverHTTP {
                 #if !SOFTCOVER_CORE_TESTS
                 if managesOAuth, http.statusCode == 401,
                    let replacement = try await HardcoverOAuthSession.shared.replacementAuthorization(
-                    afterUnauthorized: activeRequest.value(forHTTPHeaderField: "Authorization") ?? "") {
+                    afterUnauthorized: activeRequest.value(forHTTPHeaderField: "Authorization") ?? "", account: expectedAccount) {
                     try await scheduler.acquire(authorization: accountIdentity, cost: cost)
+                    guard expectedAccount == HardcoverConfig.accountIdentifier else { throw HardcoverNetworkError.accountChanged }
                     activeRequest.setValue(replacement, forHTTPHeaderField: "Authorization")
                     (data, response) = try await session.data(for: activeRequest)
                     guard let retryHTTP = response as? HTTPURLResponse else { throw HardcoverNetworkError.invalidResponse }
@@ -293,8 +315,13 @@ actor HardcoverHTTP {
             guard currentRevision == revision else { throw HardcoverNetworkError.accountChanged }
             if readOnly, readRevision != readRevisions[account, default: 0] { throw CancellationError() }
             if readOnly, cacheTTL > 0 {
-                cache = cache.filter { $0.value.expires > Date() }
-                if cache.count > 150 { cache.removeAll() }
+                if cache.count >= 150, cache[key] == nil {
+                    let now = Date()
+                    cache = cache.filter { $0.value.expires > now }
+                    if cache.count >= 150, let oldest = cache.min(by: { $0.value.expires < $1.value.expires }) {
+                        cache[oldest.key] = nil
+                    }
+                }
                 cache[key] = Cached(data: result.0, response: result.1, expires: Date().addingTimeInterval(cacheTTL), account: account)
             }
             return result

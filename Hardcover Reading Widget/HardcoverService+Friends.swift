@@ -117,13 +117,11 @@ extension HardcoverService {
     private static func extractUsersFromHTML(_ html: String) -> [FriendUser]? {
         // Find data-page attribute
         guard let dataPageRange = html.range(of: "data-page=\"") else {
-            print("❌ Could not find data-page attribute")
             return nil
         }
         
         let startIndex = dataPageRange.upperBound
         guard let endIndex = html[startIndex...].range(of: "\">")?.lowerBound else {
-            print("❌ Could not find end of data-page attribute")
             return nil
         }
         
@@ -132,7 +130,6 @@ extension HardcoverService {
             .replacingOccurrences(of: "&amp;", with: "&")
         
         guard let jsonData = jsonString.data(using: .utf8) else {
-            print("❌ Could not convert JSON string to data")
             return nil
         }
         
@@ -140,7 +137,6 @@ extension HardcoverService {
             let pageData = try JSONDecoder().decode(InertiaPageData.self, from: jsonData)
             return pageData.props.users
         } catch {
-            print("❌ Failed to decode page data: \(error)")
             return nil
         }
     }

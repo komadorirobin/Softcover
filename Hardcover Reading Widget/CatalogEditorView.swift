@@ -23,9 +23,14 @@ private struct CatalogAccessRequest: Hashable {
     let authRevision: String
 }
 
+private final class CatalogEditingChanges {
+    var changed = false
+}
+
 private struct CatalogEditingModifier: ViewModifier {
     let bookID: Int?
     let currentEditionID: Int?
+    let presentSheet: ((BookDetailSheetRequest) -> Void)?
     let onSaved: () -> Void
     @AppStorage("HardcoverAuthRevision", store: AppGroup.defaults) private var authRevision = ""
     @State private var checkingAccess = true
@@ -33,7 +38,7 @@ private struct CatalogEditingModifier: ViewModifier {
     @State private var accessError: String?
     @State private var showingError = false
     @State private var showingEditor = false
-    @State private var changed = false
+    @State private var editingChanges = CatalogEditingChanges()
 
     private var accessRequest: CatalogAccessRequest {
         CatalogAccessRequest(bookID: bookID, authRevision: authRevision)
@@ -51,16 +56,16 @@ private struct CatalogEditingModifier: ViewModifier {
                     }
                 } else if allowed {
                     ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            changed = false
+                        Button("Edit on Hardcover", systemImage: "pencil") {
+                            editingChanges = CatalogEditingChanges()
                             showingEditor = true
-                        } label: { Image(systemName: "pencil") }
+                        }
                         .accessibilityLabel("Edit on Hardcover")
                         .help("Edit on Hardcover")
                     }
                 } else if accessError != nil {
                     ToolbarItem(placement: .primaryAction) {
-                        Button { showingError = true } label: { Image(systemName: "lock") }
+                        Button("Catalog editing access", systemImage: "lock") { showingError = true }
                             .accessibilityLabel("Catalog editing access")
                             .help("Catalog editing access")
                     }
@@ -73,11 +78,18 @@ private struct CatalogEditingModifier: ViewModifier {
             Button("Retry") { Task { await checkAccess() } }
             Button("Cancel", role: .cancel) { }
         } message: { Text(accessError ?? "") }
-        .sheet(isPresented: $showingEditor, onDismiss: {
-            if changed { onSaved() }
-        }) {
-            if let bookID { CatalogEditorHub(bookID: bookID, currentEditionID: currentEditionID) { changed = true } }
+        .detailSheet(isPresented: $showingEditor, presenter: presentSheet,
+                     onDismiss: editorDismissed(editingChanges)) {
+            if let bookID {
+                let changes = editingChanges
+                CatalogEditorHub(bookID: bookID, currentEditionID: currentEditionID) { changes.changed = true }
+            }
         }
+    }
+
+    private func editorDismissed(_ changes: CatalogEditingChanges) -> () -> Void {
+        let onSaved = onSaved
+        return { if changes.changed { onSaved() } }
     }
 
     @MainActor private func checkAccess() async {
@@ -103,12 +115,13 @@ private struct CatalogEditingModifier: ViewModifier {
 
 private struct CatalogBookEditingModifier: ViewModifier {
     @Binding var book: BookProgress
+    let presentSheet: ((BookDetailSheetRequest) -> Void)?
     var onUpdated: (BookProgress) -> Void
     @State private var refreshFailed = false
 
     func body(content: Content) -> some View {
         content
-        .catalogEditing(bookID: book.bookId, currentEditionID: book.editionId) {
+        .catalogEditing(bookID: book.bookId, currentEditionID: book.editionId, presentSheet: presentSheet) {
             Task {
                 do {
                     book = try await book.refreshingCatalogMetadata()
@@ -121,12 +134,16 @@ private struct CatalogBookEditingModifier: ViewModifier {
 }
 
 extension View {
-    func catalogEditing(bookID: Int?, currentEditionID: Int? = nil, onSaved: @escaping () -> Void) -> some View {
-        modifier(CatalogEditingModifier(bookID: bookID, currentEditionID: currentEditionID, onSaved: onSaved))
+    func catalogEditing(bookID: Int?, currentEditionID: Int? = nil,
+                        presentSheet: ((BookDetailSheetRequest) -> Void)? = nil,
+                        onSaved: @escaping () -> Void) -> some View {
+        modifier(CatalogEditingModifier(bookID: bookID, currentEditionID: currentEditionID,
+                                        presentSheet: presentSheet, onSaved: onSaved))
     }
 
-    func catalogEditing(book: Binding<BookProgress>, onUpdated: @escaping (BookProgress) -> Void) -> some View {
-        modifier(CatalogBookEditingModifier(book: book, onUpdated: onUpdated))
+    func catalogEditing(book: Binding<BookProgress>, presentSheet: ((BookDetailSheetRequest) -> Void)? = nil,
+                        onUpdated: @escaping (BookProgress) -> Void) -> some View {
+        modifier(CatalogBookEditingModifier(book: book, presentSheet: presentSheet, onUpdated: onUpdated))
     }
 }
 
@@ -182,7 +199,7 @@ struct CatalogEditorHub: View {
             }
             .navigationTitle("Edit on Hardcover")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } } }
             .task { if book == nil { await load() } }
         }
     }
@@ -414,11 +431,11 @@ struct CatalogBookEditor: View {
         .interactiveDismissDisabled(dirty || saving)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { if dirty { confirmDiscard = true } else { dismiss() } }.disabled(saving)
+                Button("Cancel", systemImage: "xmark") { if dirty { confirmDiscard = true } else { dismiss() } }.disabled(saving)
             }
             ToolbarItem(placement: .confirmationAction) {
                 if saving { ProgressView() }
-                else { Button("Save") { confirmSave = true }.disabled(!dirty || original.locked) }
+                else { Button("Save", systemImage: "checkmark") { confirmSave = true }.disabled(!dirty || original.locked) }
             }
         }
         .catalogSaveConfirmation(isPresented: $confirmSave) { Task { await save() } }
@@ -526,11 +543,11 @@ struct CatalogEditionEditor: View {
         .interactiveDismissDisabled(dirty || saving)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { if dirty { confirmDiscard = true } else { dismiss() } }.disabled(saving)
+                Button("Cancel", systemImage: "xmark") { if dirty { confirmDiscard = true } else { dismiss() } }.disabled(saving)
             }
             ToolbarItem(placement: .confirmationAction) {
                 if saving { ProgressView() }
-                else { Button("Save") { confirmSave = true }.disabled(!dirty || original.locked) }
+                else { Button("Save", systemImage: "checkmark") { confirmSave = true }.disabled(!dirty || original.locked) }
             }
         }
         .catalogSaveConfirmation(isPresented: $confirmSave) { Task { await save() } }

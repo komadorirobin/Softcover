@@ -44,14 +44,14 @@ struct EditionPickerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel", systemImage: "xmark") { dismiss() }
                         .disabled(viewModel.isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if viewModel.isSaving {
                         ProgressView()
                     } else {
-                        Button("Save") {
+                        Button("Save", systemImage: "checkmark") {
                             Task { await viewModel.saveEdition(dismiss: { dismiss() }) }
                         }
                         .disabled(viewModel.selectedEditionId == nil || viewModel.selectedEditionId == viewModel.book.editionId)

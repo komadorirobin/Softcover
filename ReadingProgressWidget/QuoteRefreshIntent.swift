@@ -6,6 +6,8 @@ struct QuoteRefreshIntent: AppIntent {
     static var description = IntentDescription("Get a new random quote")
 
     func perform() async throws -> some IntentResult {
+        // Refresh metadata as well as selecting another cached quote. This also upgrades old snapshots.
+        WidgetSnapshotStore.invalidate(kind: WidgetSync.quoteKind)
         // WidgetKit automatically reloads the timeline after a Button(intent:)
         // completes, so no manual reloadTimelines call is needed here.
         // Calling it explicitly would cause a double-update.

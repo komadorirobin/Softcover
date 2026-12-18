@@ -16,7 +16,7 @@ struct UpcomingReleasesView: View {
     @State private var mutedIds: Set<Int> = NotificationManager.mutedReleaseIds
 
     var body: some View {
-        NavigationView {
+        NavigationStack {
             Group {
                 if isLoading {
                     VStack(spacing: 20) {
@@ -227,24 +227,15 @@ struct UpcomingReleasesView: View {
             .navigationTitle(NSLocalizedString("Upcoming & Recent Releases", comment: "Navigation title for upcoming and recent releases screen"))
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 16) {
-                        Button {
-                            Task { await loadReleases() }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        Button {
-                            Task { await notificationsButtonTapped() }
-                        } label: {
-                            if isRequestingAuth {
-                                ProgressView().scaleEffect(0.8)
-                            } else {
-                                Image(systemName: notificationsEnabled ? "bell.slash" : "bell")
-                            }
-                        }
-                        .accessibilityLabel(notificationsEnabled ? Text(NSLocalizedString("Disable notifications", comment: "")) : Text(NSLocalizedString("Enable notifications", comment: "")))
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Refresh", systemImage: "arrow.clockwise") {
+                        Task { await loadReleases() }
                     }
+                    Button(notificationsEnabled ? "Disable notifications" : "Enable notifications",
+                           systemImage: notificationsEnabled ? "bell.slash" : "bell") {
+                        Task { await notificationsButtonTapped() }
+                    }
+                    .disabled(isRequestingAuth)
                 }
             }
         }
@@ -420,7 +411,7 @@ private struct InlineReleaseBookDetailView: View {
     @State private var canLoadMoreReviews = true
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(alignment: .top, spacing: 16) {
@@ -542,7 +533,7 @@ private struct InlineReleaseBookDetailView: View {
                             } else {
                                 VStack(spacing: 12) {
                                     ForEach(reviews) { r in
-                                        InlineReviewRow(review: r)
+                                        SearchReviewRow(review: r)
                                     }
                                     if canLoadMoreReviews {
                                         HStack {
@@ -592,7 +583,7 @@ private struct InlineReleaseBookDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(NSLocalizedString("Close", comment: "Close button")) { dismiss() }
+                    Button("Close", systemImage: "xmark") { dismiss() }
                 }
             }
             .catalogEditing(book: $book) { refreshed in
@@ -1532,186 +1523,7 @@ private struct InlineReleaseBookDetailView: View {
         }
     }
     
-    // Inline review row with like/unlike (speglar övriga vyer)
-    private struct InlineReviewRow: View {
-        let review: HardcoverService.PublicReview
-        
-        @State private var likesCount: Int
-        @State private var userHasLiked: Bool
-        @State private var isLiking: Bool = false
-        
-        init(review: HardcoverService.PublicReview) {
-            self.review = review
-            _likesCount = State(initialValue: review.likesCount)
-            _userHasLiked = State(initialValue: review.userHasLiked)
-        }
-        
-        private func formattedDate(_ d: Date?) -> String {
-            guard let d else { return "" }
-            let f = DateFormatter()
-            f.dateStyle = .medium
-            f.timeStyle = .none
-            return f.string(from: d)
-        }
-        
-        var body: some View {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    if let name = review.username, !name.isEmpty {
-                        Text("@\(name)")
-                            .font(.caption)
-                            .fontWeight(.semibold)
-                    } else {
-                        Text("Review")
-                            .font(.caption)
-                            .fontWeight(.semibold)
-                    }
-                    Spacer()
-                    Text(formattedDate(review.reviewedAt))
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                }
-                if let r = review.rating {
-                    InlineReadOnlyStars(rating: r)
-                }
-                if let text = review.text, !text.isEmpty {
-                    Text(text)
-                        .font(.body)
-                        .foregroundColor(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(spacing: 8) {
-                    Spacer()
-                    Button {
-                        Task { await toggleLike() }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: userHasLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                                .imageScale(.small)
-                            Text("\(likesCount)")
-                                .font(.caption)
-                                .monospacedDigit()
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .disabled(isLiking)
-                    .accessibilityLabel(userHasLiked ? Text("Unlike review") : Text("Like review"))
-                    .accessibilityValue(Text("\(likesCount)"))
-                }
-            }
-            .padding(10)
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color(UIColor.secondarySystemBackground))
-            )
-        }
-        
-        private func toggleLike() async {
-            guard !isLiking else { return }
-            let wasLiked = userHasLiked
-            let newLikeState = !wasLiked
-            
-            await MainActor.run {
-                isLiking = true
-                // Optimistic update
-                userHasLiked = newLikeState
-                if newLikeState {
-                    likesCount += 1
-                } else {
-                    likesCount = max(0, likesCount - 1)
-                }
-            }
-            
-            let result = await setLike(likeableId: review.id, like: newLikeState, likeableType: "UserBook")
-            
-            await MainActor.run {
-                if let result {
-                    likesCount = max(0, result.likesCount)
-                    userHasLiked = result.didLike
-#if os(iOS) && !targetEnvironment(macCatalyst)
-                    if userHasLiked {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    }
-#endif
-                } else {
-                    userHasLiked = wasLiked
-                    if wasLiked {
-                        likesCount += 1
-                    } else {
-                        likesCount = max(0, likesCount - 1)
-                    }
-                }
-                isLiking = false
-            }
-        }
-        
-        private func setLike(likeableId: Int, like: Bool, likeableType: String = "UserBook") async -> (likesCount: Int, didLike: Bool)? {
-            if like {
-                return await upsertLike(likeableId: likeableId, likeableType: likeableType)
-            } else {
-                return await deleteLike(likeableId: likeableId, likeableType: likeableType)
-            }
-        }
-        
-        private func upsertLike(likeableId: Int, likeableType: String = "UserBook") async -> (likesCount: Int, didLike: Bool)? {
-            guard !HardcoverConfig.apiKey.isEmpty else { return nil }
-            guard let url = URL(string: "https://api.hardcover.app/v1/graphql") else { return nil }
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue(HardcoverConfig.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
-            let mutation = """
-            mutation UpsertLike($likeableId: Int!, $likeableType: String!) {
-              likeResult: upsert_like(likeable_id: $likeableId, likeable_type: $likeableType) {
-                likesCount: likes_count
-                __typename
-              }
-            }
-            """
-            let vars: [String: Any] = ["likeableId": likeableId, "likeableType": likeableType]
-            let body: [String: Any] = ["query": mutation, "variables": vars]
-            do {
-                request.httpBody = try JSONSerialization.data(withJSONObject: body)
-                let (data, _) = try await HardcoverHTTP.shared.data(for: request)
-                guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      (root["errors"] as? [[String: Any]])?.isEmpty != false,
-                      let dataDict = root["data"] as? [String: Any],
-                      let likeResult = dataDict["likeResult"] as? [String: Any],
-                      let likesCount = likeResult["likesCount"] as? Int else { return nil }
-                return (max(0, likesCount), true)
-            } catch { return nil }
-        }
-        
-        private func deleteLike(likeableId: Int, likeableType: String = "UserBook") async -> (likesCount: Int, didLike: Bool)? {
-            guard !HardcoverConfig.apiKey.isEmpty else { return nil }
-            guard let url = URL(string: "https://api.hardcover.app/v1/graphql") else { return nil }
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue(HardcoverConfig.authorizationHeaderValue, forHTTPHeaderField: "Authorization")
-            let mutation = """
-            mutation DeleteLike($likeableId: Int!, $likeableType: String!) {
-              likeResult: delete_like(likeable_id: $likeableId, likeable_type: $likeableType) {
-                likesCount: likes_count
-                __typename
-              }
-            }
-            """
-            let vars: [String: Any] = ["likeableId": likeableId, "likeableType": likeableType]
-            let body: [String: Any] = ["query": mutation, "variables": vars]
-            do {
-                request.httpBody = try JSONSerialization.data(withJSONObject: body)
-                let (data, _) = try await HardcoverHTTP.shared.data(for: request)
-                guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      (root["errors"] as? [[String: Any]])?.isEmpty != false,
-                      let dataDict = root["data"] as? [String: Any],
-                      let likeResult = dataDict["likeResult"] as? [String: Any],
-                      let likesCount = likeResult["likesCount"] as? Int else { return nil }
-                return (max(0, likesCount), false)
-            } catch { return nil }
-        }
-    }
+
 }
 
 private struct InlineReadOnlyStars: View {

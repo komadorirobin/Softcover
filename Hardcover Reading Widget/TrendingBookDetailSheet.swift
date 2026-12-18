@@ -13,7 +13,7 @@ struct TrendingBookDetailSheet: View {
                 onAddToWantToRead: onAddWithEdition)
                 .disabled(isWorking)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } }
                 }
         }
     }

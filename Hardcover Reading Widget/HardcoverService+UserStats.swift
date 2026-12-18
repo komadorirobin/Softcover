@@ -21,13 +21,11 @@ extension HardcoverService {
     /// Fetch statistics for any user by parsing their stats page
     static func fetchUserStats(username: String) async -> UserStats? {
         guard !HardcoverConfig.apiKey.isEmpty else {
-            print("❌ No API key available")
             return nil
         }
         
         // Fetch from stats page instead of profile page
         guard let url = URL(string: "https://hardcover.app/@\(username)/stats") else {
-            print("❌ Invalid URL")
             return nil
         }
         
@@ -39,19 +37,16 @@ extension HardcoverService {
             let (data, _) = try await HardcoverHTTP.shared.data(for: req)
             
             guard let html = String(data: data, encoding: .utf8) else {
-                print("❌ Could not decode HTML")
                 return nil
             }
             
             // Extract stats from HTML
             if let stats = extractStatsFromHTML(html) {
-                print("✅ Fetched stats for @\(username)")
                 return stats
             }
             
             return nil
         } catch {
-            print("❌ Failed to fetch user stats: \(error)")
             return nil
         }
     }
@@ -60,14 +55,11 @@ extension HardcoverService {
     private static func extractStatsFromHTML(_ html: String) -> UserStats? {
         // Find data-page attribute
         guard let dataPageRange = html.range(of: "data-page=\"") else {
-            print("❌ Could not find data-page attribute")
-            print("📄 HTML preview: \(String(html.prefix(1000)))")
             return nil
         }
         
         let startIndex = dataPageRange.upperBound
         guard let endIndex = html[startIndex...].range(of: "\">")?.lowerBound else {
-            print("❌ Could not find end of data-page attribute")
             return nil
         }
         
@@ -76,37 +68,11 @@ extension HardcoverService {
             .replacingOccurrences(of: "&amp;", with: "&")
         
         guard let jsonData = jsonString.data(using: .utf8) else {
-            print("❌ Could not convert JSON string to data")
             return nil
         }
-        
-        print("📦 JSON preview: \(String(jsonString.prefix(1000)))")
-        
+
         do {
-        // First try to decode to see what structure we have
-        if let jsonObject = try JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
-           let props = jsonObject["props"] as? [String: Any] {
-            print("📊 Props keys: \(props.keys.joined(separator: ", "))")
-            
-            if let stats = props["stats"] as? [String: Any] {
-                print("📈 Stats keys: \(stats.keys.joined(separator: ", "))")
-                
-                // Check if there's a summary object
-                if let summary = stats["summary"] as? [String: Any] {
-                    print("� Summary keys: \(summary.keys.joined(separator: ", "))")
-                }
-                
-                // Check authorsBreakdown
-                if let authorsBreakdown = stats["authorsBreakdown"] as? [[String: Any]] {
-                    let authorsRead = authorsBreakdown.count
-                    print("✍️ Authors breakdown count: \(authorsRead)")
-                }
-            }
-            
-            if let user = props["user"] as? [String: Any] {
-                print("👤 User keys: \(user.keys.joined(separator: ", "))")
-            }
-        }            // Try to decode as stats page first
+            let root = try JSONSerialization.jsonObject(with: jsonData)
             let userPageData = try? JSONDecoder().decode(InertiaUserPageData.self, from: jsonData)
             
             // Extract stats from the props
@@ -123,12 +89,10 @@ extension HardcoverService {
             )
             
             // Try to extract stats directly from JSON
-            if let jsonObject = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+            if let jsonObject = root as? [String: Any],
                let props = jsonObject["props"] as? [String: Any],
                let statsDict = props["stats"] as? [String: Any] {
-                
-                print("✅ Found stats data in page")
-                
+
                 var booksRead: Int?
                 var pagesRead: Int?
                 var authorsRead: Int?
@@ -144,23 +108,18 @@ extension HardcoverService {
                     // Use summary values, they're more reliable
                     if let summaryBooksRead = summary["booksRead"] as? Int {
                         booksRead = summaryBooksRead
-                        print("📚 Books read (from summary): \(summaryBooksRead)")
                     }
                     if let summaryPagesRead = summary["pagesRead"] as? Int {
                         pagesRead = summaryPagesRead
-                        print("📄 Pages read (from summary): \(summaryPagesRead)")
                     }
                     if let authorsReadCount = summary["authorsReadCount"] as? Int {
                         authorsRead = authorsReadCount
-                        print("✍️ Authors read: \(authorsReadCount)")
                     }
                     if let reviewsCount = summary["reviewsCount"] as? Int {
                         reviewsWritten = reviewsCount
-                        print("✏️ Reviews written: \(reviewsCount)")
                     }
                     if let hours = summary["hoursListened"] as? Double {
                         hoursListened = hours
-                        print("🎧 Hours listened: \(hours)")
                     }
                 }
                 
@@ -178,13 +137,11 @@ extension HardcoverService {
             }
             // Fall back to user page data
             else if let user = userPageData?.props.user {
-                print("✅ Found user in page data (fallback)")
                 
                 // Get stats from statusLists array
                 if let statusLists = user.statusLists {
                     for statusList in statusLists {
                         if let status = statusList.status, let count = statusList.count {
-                            print("� Status: \(status) = \(count)")
                             
                             switch status.lowercased() {
                             case "finished", "read":
@@ -223,8 +180,7 @@ extension HardcoverService {
                                     reviewsWritten: stats.reviewsWritten,
                                     hoursListened: stats.hoursListened
                                 )
-                            default:
-                                print("⚠️ Unknown status: \(status)")
+                            default: break
                             }
                         }
                     }
@@ -232,7 +188,6 @@ extension HardcoverService {
                 
                 // Fallback to booksCount if statusLists not available
                 if stats.booksRead == nil, let booksCount = user.booksCount {
-                    print("📚 Total books (fallback): \(booksCount)")
                     stats = UserStats(
                         booksRead: booksCount,
                         pagesRead: stats.pagesRead,
@@ -245,34 +200,15 @@ extension HardcoverService {
                         hoursListened: stats.hoursListened
                     )
                 }
-            } else {
-                print("⚠️ No stats or user found in page data")
             }
             
             if stats.hasData {
-                print("✅ Successfully extracted stats")
                 return stats
             } else {
-                print("⚠️ No stats data found")
                 return nil
             }
             
         } catch {
-            print("❌ Failed to decode page data: \(error)")
-            if let decodingError = error as? DecodingError {
-                switch decodingError {
-                case .keyNotFound(let key, let context):
-                    print("🔑 Missing key: \(key.stringValue) at path: \(context.codingPath.map { $0.stringValue }.joined(separator: " -> "))")
-                case .typeMismatch(let type, let context):
-                    print("🔄 Type mismatch for type \(type) at path: \(context.codingPath.map { $0.stringValue }.joined(separator: " -> "))")
-                case .valueNotFound(let type, let context):
-                    print("❓ Value not found for type \(type) at path: \(context.codingPath.map { $0.stringValue }.joined(separator: " -> "))")
-                case .dataCorrupted(let context):
-                    print("💥 Data corrupted at path: \(context.codingPath.map { $0.stringValue }.joined(separator: " -> "))")
-                @unknown default:
-                    print("❓ Unknown decoding error")
-                }
-            }
             return nil
         }
     }

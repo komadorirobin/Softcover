@@ -63,9 +63,9 @@ struct CreateListView: View {
             .navigationTitle("New List")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "Creating…" : "Create") { Task { await create() } }
+                    Button(saving ? "Creating…" : "Create", systemImage: "plus") { Task { await create() } }
                         .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }

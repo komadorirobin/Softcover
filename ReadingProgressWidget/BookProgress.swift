@@ -19,8 +19,9 @@ enum HardcoverReadingFormat {
         }
     }
 
-    static func isAudiobook(_ rawValue: String?) -> Bool {
+    static func isAudiobook(_ rawValue: String?, audioSeconds: Int? = nil) -> Bool {
         let value = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if value?.isEmpty != false { return (audioSeconds ?? 0) > 0 }
         return ["listened", "audio", "audiobook", "audio book"].contains(value)
     }
 }
